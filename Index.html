@@ -1,0 +1,1920 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RIVORA SMART OFFICE — Smart Office AI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <!-- PENTING: versi dipin ke Babel 7. Tanpa nomor versi akan memuat Babel 8 dan halaman menjadi putih -->
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.21/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      .print-area {
+        box-shadow: none !important;
+        border: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      body { background: #ffffff !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <div id="root"><p id="boot" style="padding:24px;font-family:system-ui">Memuat Rivora Smart Office...</p></div>
+  <script>
+    // Jika aplikasi gagal dimuat, tampilkan penyebabnya, bukan layar putih
+    function bootFail(msg) {
+      var el = document.getElementById("boot");
+      if (el) el.textContent = "Aplikasi gagal dimuat: " + msg + ". Periksa koneksi internet lalu muat ulang halaman.";
+    }
+    window.addEventListener("error", function (e) {
+      bootFail(e.message || ("file tidak terunduh: " + (e.target && (e.target.src || e.target.href))));
+    }, true);
+    setTimeout(function () { bootFail("waktu muat habis"); }, 20000);
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    // Kunci Penyimpanan Lokal
+    const STORAGE_KEYS = {
+      API_KEY: "rivora_gemini_api_key_v2",
+      POLLINATIONS_KEY: "rivora_pollinations_api_key_v1",
+      MODEL: "rivora_gemini_model_v2",
+      DOCS: "rivora_documents_v2",
+      ADMIN_AUTH: "rivora_admin_auth_v2",
+      LOGS: "rivora_activity_logs_v2",
+      PROVIDER: "rivora_ai_provider_v1",
+      OPENAI_KEY: "rivora_openai_api_key_v1",
+      OPENAI_MODEL: "rivora_openai_model_v1",
+      IMAGE_MODEL: "rivora_image_model_v1",
+      IMAGE_STYLE: "rivora_image_style_v1",
+    };
+
+    const PPT_TEMPLATES = [
+      { name: "Professional Corporate", bg: "0F172A", card: "1E293B", accent: "818CF8", text: "F8FAFC" },
+      { name: "Modern Education", bg: "FFFFFF", card: "F1F5F9", accent: "4F46E5", text: "0F172A" },
+      { name: "Academic Presentation", bg: "F8FAFC", card: "E2E8F0", accent: "1E3A8A", text: "0F172A" },
+      { name: "Minimalist", bg: "FFFFFF", card: "F4F4F5", accent: "18181B", text: "27272A" },
+      { name: "Medical and Healthcare", bg: "F0FDFA", card: "CCFBF1", accent: "0D9488", text: "134E4A" },
+      { name: "Business and Entrepreneurship", bg: "1E1B4B", card: "312E81", accent: "A78BFA", text: "EEF2FF" },
+      { name: "Technology and Digital", bg: "090D16", card: "111827", accent: "3B82F6", text: "E2E8F0" },
+      { name: "Research Presentation", bg: "FFFFFF", card: "EEF2FF", accent: "312E81", text: "1E293B" },
+      { name: "Creative Infographic", bg: "FAF5FF", card: "F3E8FF", accent: "9333EA", text: "3B0764" },
+      { name: "Elegant Seminar", bg: "172554", card: "1E3A8A", accent: "C084FC", text: "F8FAFC" },
+    ];
+
+    const WORD_TYPES = [
+      "Makalah", "Artikel Ilmiah", "Proposal Penelitian", "Skripsi",
+      "Laporan Penelitian", "Laporan Kegiatan", "Modul Pembelajaran",
+      "Rencana Pembelajaran Semester (RPS)", "Rencana Tugas Mahasiswa (RTM)",
+      "Buku Ajar", "Surat Resmi", "Berita Acara", "Undangan",
+      "Laporan Administrasi", "SOP", "Instrumen Penelitian",
+      "Kisi-Kisi Soal", "Dokumen Bebas"
+    ];
+
+    const GEMINI_MODELS = [
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Rekomendasi)" },
+      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash" },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Hemat)" },
+      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview (Analisis Mendalam)" },
+    ];
+
+    const OPENAI_MODELS = [
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (Rekomendasi, lebih hemat)" },
+      { id: "gpt-6-luna", label: "GPT-6 Luna (Paling ringan)" },
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (Lebih canggih)" },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (Analisis Mendalam)" },
+    ];
+
+    const IMAGE_MODELS = [
+      { id: "black-forest-labs/flux.1-schnell", label: "FLUX.1 Schnell (cepat)" },
+      { id: "tongyi-mai/z-image-turbo", label: "Z-Image Turbo" },
+      { id: "black-forest-labs/flux.2-pro", label: "FLUX.2 Pro (kualitas tinggi, lebih mahal)" },
+    ];
+
+    const IMAGE_STYLES = {
+      "Foto Realistis": "realistic professional photograph, natural lighting, sharp focus",
+      "Ilustrasi Modern": "modern flat editorial illustration, clean shapes",
+      "Render 3D": "soft 3D render, studio lighting",
+      "Infografis Sederhana": "minimal infographic style icons and shapes",
+    };
+
+    const NAV_ITEMS = [
+      { id: "dashboard", label: "Dashboard" },
+      { id: "ppt", label: "Generator PowerPoint", badge: "PPTX" },
+      { id: "word", label: "Generator Word", badge: "DOCX" },
+      { id: "history", label: "Riwayat Dokumen" },
+      { id: "templates", label: "Template Dokumen" },
+      { id: "settings", label: "Pengaturan API Key" },
+      { id: "guide", label: "Panduan Penggunaan" },
+      { id: "admin", label: "Admin Panel" },
+    ];
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    async function readApiResponse(res, name) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(`${name}: ${data?.error?.message || `HTTP ${res.status}`}`);
+      return data;
+    }
+
+    async function callGemini(apiKey, model, prompt, systemInstruction = "", json = false) {
+      const body = { contents: [{ parts: [{ text: prompt }] }] };
+      if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+      if (json) body.generationConfig = { responseMimeType: "application/json" };
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(body),
+      });
+      const data = await readApiResponse(res, "Gemini");
+      return (data?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+    }
+
+    async function callOpenAI(apiKey, model, prompt, systemInstruction = "", json = false) {
+      const messages = [{ role: "user", content: prompt }];
+      if (systemInstruction) messages.unshift({ role: "system", content: systemInstruction });
+      const body = { model, messages };
+      if (json) body.response_format = { type: "json_object" };
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(body),
+      });
+      const data = await readApiResponse(res, "OpenAI");
+      return data?.choices?.[0]?.message?.content || "";
+    }
+
+    // Ekstrak JSON dari respons AI secara aman & perbaiki string terpotong/newline mentah
+    function sanitizeJsonString(raw) {
+      let out = "";
+      let inString = false;
+      let escaped = false;
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (escaped) {
+          out += ch;
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\") {
+          out += ch;
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          out += ch;
+          continue;
+        }
+        if (inString && (ch === "\n" || ch === "\r")) {
+          out += "\\n";
+          continue;
+        }
+        out += ch;
+      }
+      if (inString) out += '"';
+      return out;
+    }
+
+    function parseJsonLoose(text) {
+      try {
+        return JSON.parse(String(text || "").trim());
+      } catch (_) {}
+      let cleaned = String(text || "")
+        .replace(/```json|```/gi, "")
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .trim();
+
+      const start = cleaned.indexOf("{");
+      if (start !== -1) {
+        const end = cleaned.lastIndexOf("}");
+        cleaned = end > start ? cleaned.slice(start, end + 1) : cleaned.slice(start);
+      }
+
+      const candidates = [
+        cleaned,
+        cleaned.replace(/,\s*([}\]])/g, "$1"),
+        sanitizeJsonString(cleaned),
+        sanitizeJsonString(cleaned).replace(/,\s*([}\]])/g, "$1"),
+      ];
+
+      for (const candidate of candidates) {
+        try {
+          return JSON.parse(candidate);
+        } catch (_) {}
+      }
+
+      // Fallback terakhir: tutup kurung/siku yang belum seimbang
+      let fixed = sanitizeJsonString(cleaned).replace(/,\s*([}\]])/g, "$1");
+      let braces = 0;
+      let brackets = 0;
+      for (const ch of fixed) {
+        if (ch === "{") braces++;
+        else if (ch === "}") braces--;
+        else if (ch === "[") brackets++;
+        else if (ch === "]") brackets--;
+      }
+      while (brackets > 0) { fixed += "]"; brackets--; }
+      while (braces > 0) { fixed += "}"; braces--; }
+      return JSON.parse(fixed);
+    }
+
+    const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // Perkecil gambar agar file PPTX dan penyimpanan browser tidak membengkak
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("File gambar tidak bisa dibaca."));
+        img.src = src;
+      });
+    }
+
+    async function compressImage(dataUrl, maxSide = 1024) {
+      const img = await loadImage(dataUrl);
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.85);
+    }
+
+    async function generatePollinationsImage(promptText, key, model, style) {
+      const prompt = encodeURIComponent(
+        `${promptText.slice(0, 600)}, ${IMAGE_STYLES[style] || ""}, no text, no watermark`
+      );
+      const seed = Math.floor(Math.random() * 1000000);
+      const size = `width=1024&height=992&seed=${seed}`;
+      const url = key
+        ? `https://gen.pollinations.ai/image/${prompt}?model=${encodeURIComponent(model)}&${size}`
+        : `https://image.pollinations.ai/prompt/${prompt}?${size}&nologo=true`;
+      const res = await fetch(url, key ? { headers: { Authorization: `Bearer ${key}` } } : {}).catch(() => null);
+      const blob = res && res.ok ? await res.blob() : null;
+      if (!blob || !blob.type.startsWith("image/")) {
+        const status = res ? `HTTP ${res.status}` : "koneksi ditolak";
+        throw new Error(
+          key
+            ? `Pollinations gagal (${status}). Periksa API key dan saldo di enter.pollinations.ai.`
+            : `Pollinations gagal (${status}). Isi Pollinations API Key di menu Pengaturan API Key (buat di enter.pollinations.ai).`
+        );
+      }
+      return compressImage(await blobToDataUrl(blob));
+    }
+
+    function App() {
+      const [menu, setMenu] = useState("dashboard");
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+
+      // State API Key & Model Terbaru
+      const [apiKey, setApiKey] = useState(() => localStorage.getItem(STORAGE_KEYS.API_KEY) || "");
+      const [pollinationsKey, setPollinationsKey] = useState(() => localStorage.getItem(STORAGE_KEYS.POLLINATIONS_KEY) || "");
+      const [keyInput, setKeyInput] = useState("");
+      const [pollinationsInput, setPollinationsInput] = useState("");
+      const [geminiModel, setGeminiModel] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.MODEL);
+        return GEMINI_MODELS.some((m) => m.id === saved) ? saved : GEMINI_MODELS[0].id;
+      });
+      const [openaiModel, setOpenaiModel] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.OPENAI_MODEL);
+        return OPENAI_MODELS.some((m) => m.id === saved) ? saved : OPENAI_MODELS[0].id;
+      });
+      const [provider, setProvider] = useState(() => localStorage.getItem(STORAGE_KEYS.PROVIDER) === "openai" ? "openai" : "gemini");
+      const [openaiKey, setOpenaiKey] = useState(() => localStorage.getItem(STORAGE_KEYS.OPENAI_KEY) || "");
+      const [openaiInput, setOpenaiInput] = useState("");
+      const [imageModel, setImageModel] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.IMAGE_MODEL);
+        return IMAGE_MODELS.some((m) => m.id === saved) ? saved : IMAGE_MODELS[0].id;
+      });
+      const [imageStyle, setImageStyle] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.IMAGE_STYLE);
+        return IMAGE_STYLES[saved] ? saved : "Foto Realistis";
+      });
+      const [autoImages, setAutoImages] = useState(false);
+
+      const isOpenAI = provider === "openai";
+      const providerName = isOpenAI ? "OpenAI (ChatGPT)" : "Gemini";
+      const model = isOpenAI ? openaiModel : geminiModel;
+      const [apiStatus, setApiStatus] = useState(() =>
+        (isOpenAI ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur"
+      );
+
+      const callAI = async (prompt, system = "", json = false) => {
+        const key = (isOpenAI ? openaiKey : apiKey).trim();
+        if (!key) throw new Error(`API Key ${providerName} belum diatur. Buka menu Pengaturan API Key.`);
+        return (isOpenAI ? callOpenAI : callGemini)(key, model, prompt, system, json);
+      };
+
+      const [loading, setLoading] = useState(false);
+      const [regenSlideLoading, setRegenSlideLoading] = useState(false);
+      const [genImageLoading, setGenImageLoading] = useState("");
+      const [aiSectionLoadingIdx, setAiSectionLoadingIdx] = useState(null);
+      const [statusMsg, setStatusMsg] = useState({ text: "", type: "info" });
+
+      // State Riwayat & Log
+      const [docs, setDocs] = useState(() => [].concat(loadJson(STORAGE_KEYS.DOCS, []) || []));
+      const [logs, setLogs] = useState(() => loadJson(STORAGE_KEYS.LOGS, []));
+      const [search, setSearch] = useState("");
+
+      // State PowerPoint
+      const [pptForm, setPptForm] = useState({
+        title: "",
+        topic: "",
+        description: "",
+        purpose: "Edukasi & Presentasi Profesional",
+        audience: "Mahasiswa, Dosen & Praktisi",
+        slideCount: 6,
+        language: "Bahasa Indonesia",
+        ratio: "16:9",
+        depth: "Mendalam & Terstruktur",
+        template: PPT_TEMPLATES[0].name,
+        author: "",
+        institution: "",
+      });
+      const [slides, setSlides] = useState([]);
+      const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+
+      // State Word + Pengaturan Halaman, Margin & Spasi
+      const [wordForm, setWordForm] = useState({
+        title: "",
+        docType: WORD_TYPES[0],
+        topic: "",
+        purpose: "Kajian Akademis & Dokumentasi Resmi",
+        instructions: "",
+        pageCount: 5,
+        language: "Bahasa Indonesia Formal",
+        author: "",
+        institution: "",
+        year: String(new Date().getFullYear()),
+      });
+
+      const [wordFormat, setWordFormat] = useState({
+        paperSize: "A4", // A4 | F4 | Letter
+        marginTop: 3,    // cm
+        marginBottom: 3, // cm
+        marginLeft: 4,   // cm
+        marginRight: 3,  // cm
+        fontFamily: "Times New Roman",
+        fontSize: 12,
+        lineSpacing: 1.5, // 1.0 | 1.15 | 1.5 | 2.0
+        textAlign: "justify", // justify | left | center | right
+        showPageNumbers: true,
+        headerText: "RIVORA SMART OFFICE — Dokumen Resmi",
+        footerText: "Dihasilkan dengan Smart Office AI",
+      });
+
+      const [wordPreface, setWordPreface] = useState("");
+      const [wordSections, setWordSections] = useState([]);
+      const [wordBibliography, setWordBibliography] = useState([]);
+      const [wordPreviewMode, setWordPreviewMode] = useState(false);
+
+      // State Admin Panel
+      const [adminPin, setAdminPin] = useState("");
+      const [isAdmin, setIsAdmin] = useState(() => sessionStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === "1");
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs));
+        } catch {
+          try {
+            localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs, (k, v) => (k === "customImage" ? null : v)));
+            notify("Penyimpanan browser penuh: riwayat disimpan tanpa gambar.", "info");
+          } catch {
+            notify("Penyimpanan browser penuh: hapus sebagian riwayat dokumen.", "error");
+          }
+        }
+      }, [docs]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+        } catch {}
+      }, [logs]);
+
+      const notify = (text, type = "info") => setStatusMsg({ text, type });
+
+      const addLog = (action) => {
+        setLogs((prev) => [
+          { id: Date.now(), action, time: new Date().toLocaleString("id-ID") },
+          ...prev.slice(0, 49),
+        ]);
+      };
+
+      // Simpan & Tes API Key (Gemini / OpenAI + Pollinations)
+      const saveApiKey = () => {
+        const gem = keyInput.trim();
+        const oai = openaiInput.trim();
+        const pol = pollinationsInput.trim();
+        if (gem) { localStorage.setItem(STORAGE_KEYS.API_KEY, gem); setApiKey(gem); setKeyInput(""); }
+        if (oai) { localStorage.setItem(STORAGE_KEYS.OPENAI_KEY, oai); setOpenaiKey(oai); setOpenaiInput(""); }
+        if (pol) { localStorage.setItem(STORAGE_KEYS.POLLINATIONS_KEY, pol); setPollinationsKey(pol); setPollinationsInput(""); }
+        const activeKey = isOpenAI ? oai || openaiKey : gem || apiKey;
+        setApiStatus(activeKey ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
+        if (gem || oai || pol) {
+          notify("API Key tersimpan di browser ini.", "success");
+          addLog("Menyimpan API Key");
+        } else {
+          notify("Tidak ada key baru untuk disimpan.", "info");
+        }
+      };
+
+      const testApiKey = async () => {
+        setLoading(true);
+        setApiStatus("Menguji koneksi...");
+        try {
+          await callAI("Balas hanya dengan kata: TERHUBUNG");
+          setApiStatus(`Terhubung (${model})`);
+          notify(`Koneksi berhasil! ${providerName} model ${model} siap digunakan.`, "success");
+          addLog(`Tes koneksi ${providerName} berhasil (${model})`);
+        } catch (err) {
+          setApiStatus("Gagal Terhubung");
+          notify(err.message, "error");
+          addLog(`Tes koneksi gagal: ${err.message}`);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      // =========================================================================
+      // GAMBAR SLIDE (POLLINATIONS)
+      // =========================================================================
+      const updateSlide = (id, patch) =>
+        setSlides((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+
+      const defaultImagePrompt = (s) =>
+        s.imagePrompt || s.visualRecommendation || `${s.title}. ${pptForm.topic}`;
+
+      const makeSlideImages = async (targets) => {
+        if (!targets.length) return notify("Semua slide sudah memiliki gambar.", "info");
+        let done = 0;
+        try {
+          for (const s of targets) {
+            setGenImageLoading(`Membuat gambar ${done + 1} dari ${targets.length}...`);
+            const image = await generatePollinationsImage(defaultImagePrompt(s), pollinationsKey.trim(), imageModel, imageStyle);
+            updateSlide(s.id, { customImage: image });
+            done++;
+          }
+          notify(`${done} gambar berhasil ditambahkan ke slide.`, "success");
+          addLog(`Generate ${done} gambar Pollinations`);
+        } catch (err) {
+          notify(`${err.message}${done ? ` (${done} gambar sudah berhasil dibuat)` : ""}`, "error");
+        } finally {
+          setGenImageLoading("");
+        }
+      };
+
+      // =========================================================================
+      // GENERATOR POWERPOINT & REGENERASI 1 SLIDE AI
+      // =========================================================================
+      const normalizeSlide = (s) => ({
+        ...s,
+        id: s.id || newId(),
+        points: Array.isArray(s.points) ? s.points.map(String) : [],
+      });
+
+      const SLIDE_FORMAT = '{"title":"...","subtitle":"...","points":["..."],"visualRecommendation":"...","imagePrompt":"deskripsi gambar dalam bahasa Inggris","speakerNotes":"..."}';
+
+      const generatePpt = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        notify(`${providerName} sedang menyusun struktur presentasi...`, "info");
+        try {
+          const sys = `Anda adalah Senior Presentation Architect. Susun struktur presentasi dalam format JSON valid tanpa markdown.
+Aturan:
+1. Buat TEPAT ${pptForm.slideCount} slide yang sistematis (Slide 1 judul pembuka, slide isi, dan slide terakhir kesimpulan/referensi).
+2. Hindari pengulangan informasi antar-slide.
+3. Setiap poin harus jelas, ringkas (maksimal 18 kata per poin), dan mudah dibaca di slide.
+4. Jika menyertakan referensi, jangan mengarang DOI atau jurnal fiktif; beri tanda "[Perlu Verifikasi Sumber Asli]".`;
+
+          const prompt = `Buat presentasi PowerPoint dalam JSON murni dengan format persis:
+{"slides":[${SLIDE_FORMAT}]}
+
+Detail Presentasi:
+- Judul: ${pptForm.title}
+- Topik: ${pptForm.topic}
+- Instruksi Tambahan: ${pptForm.description || "-"}
+- Tujuan: ${pptForm.purpose}
+- Audiens: ${pptForm.audience}
+- Bahasa: ${pptForm.language}
+- Kedalaman: ${pptForm.depth}
+- Penyusun: ${pptForm.author || "-"} (${pptForm.institution || "-"})`;
+
+          const parsed = parseJsonLoose(await callAI(prompt, sys, true));
+          if (!Array.isArray(parsed.slides) || !parsed.slides.length) {
+            throw new Error("AI tidak mengembalikan slide. Silakan coba lagi.");
+          }
+          const next = parsed.slides.map((s) => normalizeSlide({ ...s, id: newId() }));
+          setSlides(next);
+          setActiveSlideIdx(0);
+          notify(`${next.length} slide berhasil dibuat!`, "success");
+          addLog(`Generate PPT: ${pptForm.title}`);
+          if (autoImages) await makeSlideImages(next);
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const regenerateSingleSlide = async (idx) => {
+        const current = slides[idx];
+        if (!current) return;
+        setRegenSlideLoading(true);
+        try {
+          const prompt = `Buat ulang satu slide agar lebih tajam dan tidak mengulang slide lain.
+Presentasi: "${pptForm.title}" (${pptForm.topic}). Bahasa: ${pptForm.language}.
+Judul slide lain: ${slides.filter((_, i) => i !== idx).map((s) => s.title).join("; ")}
+Slide saat ini: ${JSON.stringify({ title: current.title, subtitle: current.subtitle, points: current.points })}
+Balas JSON murni dengan format: ${SLIDE_FORMAT}`;
+          const data = parseJsonLoose(await callAI(prompt, "Anda adalah pakar desain presentasi.", true));
+          if (!data.title || !Array.isArray(data.points)) throw new Error("Respons AI tidak lengkap, coba lagi.");
+          updateSlide(current.id, { ...data, id: current.id, points: data.points.map(String) });
+          notify(`Slide #${idx + 1} berhasil diperbarui!`, "success");
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setRegenSlideLoading(false);
+        }
+      };
+
+      // Ekspor File Asli .PPTX
+      const exportPptx = async () => {
+        if (!slides.length) return;
+        const tpl = PPT_TEMPLATES.find((t) => t.name === pptForm.template) || PPT_TEMPLATES[0];
+        const pptx = new PptxGenJS();
+        pptx.layout = pptForm.ratio === "4:3" ? "LAYOUT_4x3" : "LAYOUT_16x9";
+        pptx.author = pptForm.author || "Rivora Smart Office";
+        pptx.title = pptForm.title || "Presentasi";
+
+        const sizes = await Promise.all(
+          slides.map((s) => (s.customImage ? loadImage(s.customImage).catch(() => null) : null))
+        );
+
+        slides.forEach((s, idx) => {
+          const slide = pptx.addSlide();
+          slide.background = { color: tpl.bg };
+          slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: "100%", h: 0.12, fill: { color: tpl.accent } });
+
+          slide.addText(s.title || `Slide ${idx + 1}`, {
+            x: 0.6, y: 0.35, w: "88%", h: 0.7,
+            fontSize: 24, bold: true, color: tpl.text, fontFace: "Calibri",
+          });
+
+          if (s.subtitle) {
+            slide.addText(s.subtitle, {
+              x: 0.6, y: 1.05, w: "88%", h: 0.45,
+              fontSize: 14, italic: true, color: tpl.accent, fontFace: "Calibri",
+            });
+          }
+
+          const hasImg = Boolean(s.customImage);
+          const bullets = (s.points || []).map((b) => ({
+            text: b,
+            options: { bullet: { type: "bullet", color: tpl.accent }, color: tpl.text, fontSize: 15, paraSpaceAfter: 8 },
+          }));
+
+          slide.addText(bullets.length ? bullets : [{ text: "Konten slide", options: { color: tpl.text } }], {
+            x: 0.6, y: 1.65, w: hasImg ? "52%" : "88%", h: 3.3, valign: "top", fontFace: "Calibri",
+          });
+
+          if (hasImg && sizes[idx]) {
+            const ratio = sizes[idx].width / sizes[idx].height;
+            const w = Math.min(3.3, 3.2 * ratio);
+            const h = w / ratio;
+            slide.addImage({ data: s.customImage, x: 6.1 + (3.3 - w) / 2, y: 1.65 + (3.2 - h) / 2, w, h });
+          }
+
+          if (s.speakerNotes) slide.addNotes(s.speakerNotes);
+        });
+
+        const filename = `${(pptForm.title || "presentasi").replace(/[^a-zA-Z0-9-_ ]/g, "").trim().replace(/\s+/g, "_")}.pptx`;
+        await pptx.writeFile({ fileName: filename });
+        setDocs((prev) => [
+          {
+            id: Date.now(),
+            name: filename,
+            type: "PPTX",
+            subType: pptForm.template,
+            date: new Date().toLocaleDateString("id-ID"),
+            payload: { pptForm, slides },
+          },
+          ...prev,
+        ]);
+        notify(`File "${filename}" berhasil diunduh!`, "success");
+        addLog(`Unduh PPTX: ${filename}`);
+      };
+
+      // =========================================================================
+      // GENERATOR WORD + PENGATURAN MARGIN/SPASI + TOMBOL PARAFRASE AI
+      // =========================================================================
+      const generateWord = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        notify(`${providerName} sedang menyusun dokumen Word...`, "info");
+        try {
+          const sys = `Anda adalah Senior Academic Writer & Editor Profesional Indonesia. Susun dokumen "${wordForm.docType}" dalam JSON valid tanpa markdown.
+Aturan:
+1. Gunakan Bahasa Indonesia formal dan akademis.
+2. Pisahkan paragraf dengan \\n\\n.
+3. Jangan pernah mengarang DOI atau jurnal fiktif pada daftar pustaka; beri penanda "[Perlu Verifikasi Sumber Asli]".`;
+
+          const prompt = `Buat dokumen Word dalam JSON valid dengan format persis:
+{"preface":"...","sections":[{"heading":"BAB I. PENDAHULUAN","subHeading":"1.1 Latar Belakang","paragraphs":["Paragraf 1","Paragraf 2"]}],"bibliography":["Referensi 1 [Perlu Verifikasi Sumber Asli]"]}
+
+Detail Dokumen:
+- Jenis Dokumen: ${wordForm.docType}
+- Judul: ${wordForm.title}
+- Topik: ${wordForm.topic}
+- Tujuan: ${wordForm.purpose}
+- Instruksi Khusus: ${wordForm.instructions || "-"}
+- Penyusun: ${wordForm.author || "-"} (${wordForm.institution || "-"}, ${wordForm.year})`;
+
+          const raw = await callAI(prompt, sys, true);
+          const parsed = parseJsonLoose(raw);
+          setWordPreface(parsed.preface || "");
+          setWordSections(Array.isArray(parsed.sections) ? parsed.sections : []);
+          setWordBibliography(Array.isArray(parsed.bibliography) ? parsed.bibliography : []);
+          setWordPreviewMode(false);
+          notify(`Dokumen "${wordForm.docType}" berhasil dibuat!`, "success");
+          addLog(`Generate Word (${wordForm.docType}): ${wordForm.title}`);
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      // Fitur 1C: Tombol Parafrase AI & Penyuntingan Teks Per Bagian Word
+      const handleAiWordEdit = async (secIdx, mode) => {
+        const sec = wordSections[secIdx];
+        if (!sec) return;
+        const originalText = (sec.paragraphs || []).join("\n\n");
+        if (!originalText.trim()) return;
+
+        setAiSectionLoadingIdx(secIdx);
+        const modeInstructions = {
+          paraphrase: "Lakukan parafrase akademis pada teks berikut agar struktur kalimat lebih bervariasi, baku, elegan, dan bebas plagiarisme dengan tetap mempertahankan makna aslinya secara utuh.",
+          grammar: "Perbaiki tata bahasa, ejaan (EYD V), tanda baca, dan kohesi kalimat pada teks berikut sesuai kaidah Bahasa Indonesia formal.",
+          expand: "Kembangkan dan perdalam uraian teks berikut menjadi lebih komprehensif dan analitis.",
+          summarize: "Ringkas teks berikut menjadi inti sari yang padat dan jelas tanpa menghilangkan pokok pikiran utama.",
+        };
+
+        try {
+          const sys = "Anda adalah Editor Bahasa Indonesia Akademik Senior. Langsung berikan hasil teks yang telah disunting tanpa kalimat pembuka atau penutup.";
+          const prompt = `${modeInstructions[mode]}\n\nTeks:\n${originalText}`;
+          const result = await callAI(prompt, sys);
+
+          setWordSections((prev) => {
+            const next = [...prev];
+            next[secIdx] = {
+              ...next[secIdx],
+              paragraphs: result.trim().split(/\n\n+/),
+            };
+            return next;
+          });
+          notify(`Bagian "${sec.heading}" berhasil diperbarui dengan AI (${mode === "paraphrase" ? "Parafrase" : mode})!`, "success");
+          addLog(`AI ${mode} pada bagian "${sec.heading}"`);
+        } catch (err) {
+          notify("Gagal menyunting dengan AI: " + err.message, "error");
+        } finally {
+          setAiSectionLoadingIdx(null);
+        }
+      };
+
+      // Ekspor File Asli .DOCX dengan Margin, Ukuran Kertas, Font & Spasi Pilihan Pengguna
+      const exportDocx = async () => {
+        if (!wordSections.length) return;
+        const {
+          Document, Packer, Paragraph, HeadingLevel, TextRun,
+          AlignmentType, PageBreak, Header, Footer, PageNumber
+        } = window.docx;
+
+        const cmToTwip = (cm) => Math.round(Number(cm || 2.5) * 566.93);
+        const halfPt = Number(wordFormat.fontSize || 12) * 2;
+        const lineSpacingTwip = Math.round(Number(wordFormat.lineSpacing || 1.5) * 240);
+
+        const alignMap = {
+          justify: AlignmentType.JUSTIFIED,
+          left: AlignmentType.LEFT,
+          center: AlignmentType.CENTER,
+          right: AlignmentType.RIGHT,
+        };
+        const bodyAlign = alignMap[wordFormat.textAlign] || AlignmentType.JUSTIFIED;
+
+        const paperDimensions = {
+          A4: { width: cmToTwip(21.0), height: cmToTwip(29.7) },
+          F4: { width: cmToTwip(21.5), height: cmToTwip(33.0) },
+          Letter: { width: cmToTwip(21.59), height: cmToTwip(27.94) },
+        };
+        const pageSize = paperDimensions[wordFormat.paperSize] || paperDimensions.A4;
+
+        const children = [
+          // Halaman Sampul
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 1000, after: 300 },
+            children: [
+              new TextRun({
+                text: (wordForm.docType || "DOKUMEN").toUpperCase(),
+                bold: true,
+                size: (wordFormat.fontSize + 4) * 2,
+                font: wordFormat.fontFamily,
+              }),
+            ],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 300, after: 1800 },
+            children: [
+              new TextRun({
+                text: (wordForm.title || "JUDUL DOKUMEN").toUpperCase(),
+                bold: true,
+                size: (wordFormat.fontSize + 6) * 2,
+                font: wordFormat.fontFamily,
+              }),
+            ],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 120 },
+            children: [new TextRun({ text: "Disusun Oleh:", size: halfPt, font: wordFormat.fontFamily })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 2000 },
+            children: [
+              new TextRun({
+                text: wordForm.author || "Penyusun",
+                bold: true,
+                size: (wordFormat.fontSize + 2) * 2,
+                font: wordFormat.fontFamily,
+              }),
+            ],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 120 },
+            children: [
+              new TextRun({
+                text: (wordForm.institution || "").toUpperCase(),
+                bold: true,
+                size: (wordFormat.fontSize + 2) * 2,
+                font: wordFormat.fontFamily,
+              }),
+            ],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [
+              new TextRun({
+                text: wordForm.year || String(new Date().getFullYear()),
+                bold: true,
+                size: (wordFormat.fontSize + 2) * 2,
+                font: wordFormat.fontFamily,
+              }),
+              new PageBreak(),
+            ],
+          }),
+        ];
+
+        // Kata Pengantar
+        if (wordPreface.trim()) {
+          children.push(
+            new Paragraph({
+              heading: HeadingLevel.HEADING_1,
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 200, after: 260 },
+              children: [new TextRun({ text: "KATA PENGANTAR", bold: true, size: (wordFormat.fontSize + 2) * 2, font: wordFormat.fontFamily })],
+            })
+          );
+          wordPreface.split(/\n\n+/).forEach((p) => {
+            if (p.trim()) {
+              children.push(
+                new Paragraph({
+                  alignment: bodyAlign,
+                  spacing: { line: lineSpacingTwip, after: 180 },
+                  indent: { firstLine: 567 },
+                  children: [new TextRun({ text: p.trim(), size: halfPt, font: wordFormat.fontFamily })],
+                })
+              );
+            }
+          });
+          children.push(new Paragraph({ children: [new PageBreak()] }));
+        }
+
+        // Isi BAB & Sub-BAB
+        wordSections.forEach((sec) => {
+          children.push(
+            new Paragraph({
+              heading: HeadingLevel.HEADING_1,
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 260, after: 180 },
+              children: [
+                new TextRun({
+                  text: (sec.heading || "BAGIAN").toUpperCase(),
+                  bold: true,
+                  size: (wordFormat.fontSize + 2) * 2,
+                  font: wordFormat.fontFamily,
+                }),
+              ],
+            })
+          );
+
+          if (sec.subHeading) {
+            children.push(
+              new Paragraph({
+                heading: HeadingLevel.HEADING_2,
+                alignment: AlignmentType.LEFT,
+                spacing: { before: 160, after: 140 },
+                children: [
+                  new TextRun({
+                    text: sec.subHeading,
+                    bold: true,
+                    size: halfPt,
+                    font: wordFormat.fontFamily,
+                  }),
+                ],
+              })
+            );
+          }
+
+          (sec.paragraphs || []).forEach((p) => {
+            if (p.trim()) {
+              children.push(
+                new Paragraph({
+                  alignment: bodyAlign,
+                  spacing: { line: lineSpacingTwip, after: 180 },
+                  indent: { firstLine: 567 },
+                  children: [new TextRun({ text: p.trim(), size: halfPt, font: wordFormat.fontFamily })],
+                })
+              );
+            }
+          });
+        });
+
+        // Daftar Pustaka
+        if (wordBibliography.length) {
+          children.push(
+            new Paragraph({ children: [new PageBreak()] }),
+            new Paragraph({
+              heading: HeadingLevel.HEADING_1,
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 200, after: 260 },
+              children: [new TextRun({ text: "DAFTAR PUSTAKA", bold: true, size: (wordFormat.fontSize + 2) * 2, font: wordFormat.fontFamily })],
+            })
+          );
+          wordBibliography.forEach((ref) => {
+            if (ref.trim()) {
+              children.push(
+                new Paragraph({
+                  alignment: AlignmentType.LEFT,
+                  spacing: { line: lineSpacingTwip, after: 140 },
+                  indent: { left: 567, hanging: 567 },
+                  children: [new TextRun({ text: ref.trim(), size: halfPt, font: wordFormat.fontFamily })],
+                })
+              );
+            }
+          });
+        }
+
+        const doc = new Document({
+          sections: [
+            {
+              properties: {
+                page: {
+                  size: pageSize,
+                  margin: {
+                    top: cmToTwip(wordFormat.marginTop),
+                    bottom: cmToTwip(wordFormat.marginBottom),
+                    left: cmToTwip(wordFormat.marginLeft),
+                    right: cmToTwip(wordFormat.marginRight),
+                  },
+                },
+              },
+              headers: {
+                default: new Header({
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.RIGHT,
+                      children: [new TextRun({ text: wordFormat.headerText || "", size: 18, color: "64748B", font: wordFormat.fontFamily })],
+                    }),
+                  ],
+                }),
+              },
+              footers: {
+                default: new Footer({
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: `${wordFormat.footerText || ""}${wordFormat.showPageNumbers ? "  |  Halaman " : ""}`,
+                          size: 18,
+                          color: "64748B",
+                          font: wordFormat.fontFamily,
+                        }),
+                        ...(wordFormat.showPageNumbers ? [new TextRun({ children: [PageNumber.CURRENT], size: 18, bold: true })] : []),
+                      ],
+                    }),
+                  ],
+                }),
+              },
+              children,
+            },
+          ],
+        });
+
+        const blob = await Packer.toBlob(doc);
+        const filename = `${(wordForm.title || "dokumen").replace(/[^a-zA-Z0-9-_ ]/g, "").trim().replace(/\s+/g, "_")}.docx`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+
+        setDocs((prev) => [
+          {
+            id: Date.now(),
+            name: filename,
+            type: "DOCX",
+            subType: wordForm.docType,
+            date: new Date().toLocaleDateString("id-ID"),
+            payload: { wordForm, wordFormat, wordPreface, wordSections, wordBibliography },
+          },
+          ...prev,
+        ]);
+        notify(`File "${filename}" berhasil diunduh sesuai pengaturan margin & spasi!`, "success");
+        addLog(`Unduh DOCX: ${filename}`);
+      };
+
+      const filteredDocs = useMemo(
+        () => docs.filter((d) => `${d.name} ${d.type} ${d.subType || ""}`.toLowerCase().includes(search.toLowerCase())),
+        [docs, search]
+      );
+
+      const pptCount = docs.filter((d) => d.type === "PPTX").length;
+      const wordCount = docs.filter((d) => d.type === "DOCX").length;
+
+      return (
+        <div className="min-h-screen flex flex-col md:flex-row">
+          {/* Overlay Sidebar Mobile */}
+          {sidebarOpen && (
+            <div
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 bg-slate-950/60 z-30 md:hidden no-print"
+            />
+          )}
+
+          {/* Sidebar Navigasi Kiri */}
+          <aside className={`fixed md:sticky top-0 left-0 z-40 h-screen w-64 bg-[#0B1120] text-white p-4 flex flex-col shrink-0 transition-transform duration-200 no-print ${
+            sidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
+          }`}>
+            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-extrabold shadow">
+                  R
+                </div>
+                <div>
+                  <div className="font-bold tracking-wide text-sm">SMART OFFICE AI</div>
+                  <div className="text-[11px] text-purple-300">RIVORA SMART OFFICE</div>
+                </div>
+              </div>
+              <button onClick={() => setSidebarOpen(false)} className="md:hidden text-slate-400 hover:text-white">
+                ✕
+              </button>
+            </div>
+
+            <nav className="mt-4 space-y-1 flex-1 overflow-y-auto">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setMenu(item.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition ${
+                    menu === item.id
+                      ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-semibold shadow"
+                      : "text-slate-300 hover:bg-slate-800/80"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.badge && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/15">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </nav>
+
+            <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-400">
+              <div>Model Aktif:</div>
+              <div className="text-purple-300 font-semibold truncate">{model}</div>
+            </div>
+          </aside>
+
+          {/* Area Kerja Utama */}
+          <div className="flex-1 flex flex-col min-w-0">
+            <header className="bg-white border-b border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 no-print">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSidebarOpen(true)}
+                  className="md:hidden px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-sm font-bold"
+                >
+                  ☰
+                </button>
+                <div>
+                  <h1 className="font-extrabold text-slate-900 text-base md:text-lg">SMART OFFICE AI</h1>
+                  <p className="text-xs text-slate-500">
+                    Status API: <span className="font-semibold text-indigo-700">{apiStatus}</span> • Model: <span className="font-mono">{model}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {loading && (
+                  <span className="text-xs px-3 py-1.5 rounded-full bg-purple-100 text-purple-800 font-semibold animate-pulse">
+                    AI Sedang Memproses...
+                  </span>
+                )}
+                <button
+                  onClick={() => setMenu("settings")}
+                  className="text-xs font-semibold px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50"
+                >
+                  Pengaturan API Key
+                </button>
+              </div>
+            </header>
+
+            <main className="p-5 md:p-6 max-w-6xl w-full mx-auto space-y-6">
+              {/* Banner Notifikasi */}
+              {statusMsg.text && (
+                <div className={`p-3.5 rounded-xl border text-sm flex items-center justify-between gap-3 no-print ${
+                  statusMsg.type === "error"
+                    ? "bg-rose-50 border-rose-200 text-rose-900"
+                    : statusMsg.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-indigo-50 border-indigo-200 text-indigo-900"
+                }`}>
+                  <span>{statusMsg.text}</span>
+                  <button onClick={() => setStatusMsg({ text: "", type: "info" })} className="text-xs font-bold opacity-60 hover:opacity-100">
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {/* 1. DASHBOARD */}
+              {menu === "dashboard" && (
+                <>
+                  <div className="grid md:grid-cols-2 gap-5">
+                    <div className="bg-gradient-to-br from-[#0F172A] to-[#1E1B4B] text-white rounded-2xl p-6 flex flex-col justify-between shadow-lg">
+                      <div>
+                        <span className="text-xs uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-300 font-bold">
+                          Microsoft PowerPoint (.PPTX)
+                        </span>
+                        <h2 className="text-xl font-extrabold mt-3">Generate PowerPoint</h2>
+                        <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                          Buat presentasi otomatis dengan struktur sistematis, regenerasi slide satuan dengan AI, catatan pembicara, dan unduh file .PPTX asli.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setMenu("ppt")}
+                        className="mt-6 bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 px-5 rounded-xl w-fit text-sm shadow"
+                      >
+                        BUAT PPT SEKARANG →
+                      </button>
+                    </div>
+
+                    <div className="bg-white border-2 border-purple-100 rounded-2xl p-6 flex flex-col justify-between shadow-sm">
+                      <div>
+                        <span className="text-xs uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-100 text-purple-800 font-bold">
+                          Microsoft Word (.DOCX)
+                        </span>
+                        <h2 className="text-xl font-extrabold text-slate-900 mt-3">Generate Word</h2>
+                        <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+                          Susun 18 jenis dokumen akademis & resmi lengkap dengan pengaturan margin, spasi, ukuran kertas, tombol parafrase AI, dan ekspor .DOCX asli.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setMenu("word")}
+                        className="mt-6 bg-[#0F172A] hover:bg-slate-800 text-white font-bold py-3 px-5 rounded-xl w-fit text-sm shadow"
+                      >
+                        BUAT WORD SEKARANG →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Total Dokumen Tersimpan</div>
+                      <div className="text-3xl font-extrabold text-slate-900 mt-1">{docs.length}</div>
+                    </div>
+                    <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Presentasi PowerPoint (.PPTX)</div>
+                      <div className="text-3xl font-extrabold text-indigo-700 mt-1">{pptCount}</div>
+                    </div>
+                    <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                      <div className="text-xs font-bold text-slate-500 uppercase">Dokumen Word (.DOCX)</div>
+                      <div className="text-3xl font-extrabold text-purple-700 mt-1">{wordCount}</div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* 2. GENERATOR POWERPOINT + REGENERASI 1 SLIDE AI */}
+              {menu === "ppt" && (
+                <div className="grid lg:grid-cols-12 gap-6">
+                  <form onSubmit={generatePpt} className="lg:col-span-4 bg-white p-5 rounded-2xl border border-slate-200 space-y-3 h-fit no-print">
+                    <h2 className="font-extrabold text-base text-slate-900 border-b pb-2">Formulir PowerPoint</h2>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Judul Presentasi *</label>
+                      <input required placeholder="Contoh: Transformasi Digital Pendidikan" value={pptForm.title} onChange={(e) => setPptForm({ ...pptForm, title: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Topik / Materi Utama *</label>
+                      <textarea required rows="3" placeholder="Jelaskan pokok bahasan presentasi..." value={pptForm.topic} onChange={(e) => setPptForm({ ...pptForm, topic: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Instruksi Tambahan</label>
+                      <input placeholder="Opsional: studi kasus, fokus data..." value={pptForm.description} onChange={(e) => setPptForm({ ...pptForm, description: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Jumlah Slide</label>
+                        <input type="number" min="3" max="30" value={pptForm.slideCount} onChange={(e) => setPptForm({ ...pptForm, slideCount: Number(e.target.value) })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Rasio Slide</label>
+                        <select value={pptForm.ratio} onChange={(e) => setPptForm({ ...pptForm, ratio: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white">
+                          <option value="16:9">16:9 Widescreen</option>
+                          <option value="4:3">4:3 Standar</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Gaya Desain (10 Template)</label>
+                      <select value={pptForm.template} onChange={(e) => setPptForm({ ...pptForm, template: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white">
+                        {PPT_TEMPLATES.map((t) => <option key={t.name}>{t.name}</option>)}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input placeholder="Nama penyusun" value={pptForm.author} onChange={(e) => setPptForm({ ...pptForm, author: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                      <input placeholder="Institusi" value={pptForm.institution} onChange={(e) => setPptForm({ ...pptForm, institution: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                    </div>
+                    <label className="flex items-start gap-2 text-xs font-semibold text-slate-700">
+                      <input type="checkbox" checked={autoImages} onChange={(e) => setAutoImages(e.target.checked)} className="mt-0.5" />
+                      <span>Buat gambar/foto otomatis untuk semua slide (Pollinations AI)</span>
+                    </label>
+                    <button disabled={loading || Boolean(genImageLoading)} className="w-full bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white py-2.5 rounded-xl font-bold text-sm shadow">
+                      {loading ? "Menyusun Slide..." : "Generate Slide AI"}
+                    </button>
+                  </form>
+
+                  <div className="lg:col-span-8 bg-white p-5 rounded-2xl border border-slate-200 space-y-4 print-area">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 no-print">
+                      <h2 className="font-extrabold text-base text-slate-900">Editor Slide Interaktif ({slides.length})</h2>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSlides((prev) => [
+                              ...prev,
+                              { id: newId(), title: "Slide Baru", subtitle: "Subjudul", points: ["Poin pertama", "Poin kedua"], speakerNotes: "" },
+                            ]);
+                            setActiveSlideIdx(slides.length);
+                          }}
+                          className="border border-slate-300 px-3 py-1.5 rounded-xl text-xs font-bold hover:bg-slate-50"
+                        >
+                          + Tambah Slide
+                        </button>
+                        <button onClick={exportPptx} disabled={!slides.length} className="bg-[#0F172A] text-white px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40">
+                          Download .PPTX
+                        </button>
+                        <button onClick={() => window.print()} disabled={!slides.length} className="border border-slate-300 px-3 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40">
+                          Cetak / PDF
+                        </button>
+                      </div>
+                    </div>
+
+                    {slides[activeSlideIdx] ? (() => {
+                      const activeTpl = PPT_TEMPLATES.find((t) => t.name === pptForm.template) || PPT_TEMPLATES[0];
+                      return (
+                        <div className="space-y-4">
+                          {/* Navigasi Nomor Slide + Tombol Regenerasi Satu Slide AI */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+                            <div className="flex gap-1.5 overflow-x-auto pb-1">
+                              {slides.map((s, i) => (
+                                <button
+                                  key={i}
+                                  onClick={() => setActiveSlideIdx(i)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 ${
+                                    i === activeSlideIdx ? "bg-purple-700 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                  }`}
+                                >
+                                  Slide {i + 1}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={regenSlideLoading}
+                                onClick={() => regenerateSingleSlide(activeSlideIdx)}
+                                className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+                              >
+                                <span>{regenSlideLoading ? "⏳ Menyusun Ulang..." : `✨ Buat Ulang Slide #${activeSlideIdx + 1} (AI)`}</span>
+                              </button>
+                              {slides.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSlides((prev) => prev.filter((_, idx) => idx !== activeSlideIdx));
+                                    setActiveSlideIdx(Math.max(0, activeSlideIdx - 1));
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50"
+                                >
+                                  Hapus
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Pratinjau Visual Slide */}
+                          <div
+                            className="rounded-2xl p-6 border shadow-sm transition-all"
+                            style={{ backgroundColor: `#${activeTpl.bg}`, color: `#${activeTpl.text}` }}
+                          >
+                            <div className="text-[11px] opacity-75 mb-1">
+                              Slide {activeSlideIdx + 1} dari {slides.length} • {pptForm.template}
+                            </div>
+                            <h3 className="text-xl font-extrabold">{slides[activeSlideIdx].title}</h3>
+                            {slides[activeSlideIdx].subtitle && (
+                              <p className="text-xs font-semibold mt-0.5" style={{ color: `#${activeTpl.accent}` }}>
+                                {slides[activeSlideIdx].subtitle}
+                              </p>
+                            )}
+                            <div className={`mt-4 grid gap-4 ${slides[activeSlideIdx].customImage ? "md:grid-cols-12 items-start" : "grid-cols-1"}`}>
+                              <ul className={`${slides[activeSlideIdx].customImage ? "md:col-span-7" : ""} space-y-1.5 text-sm list-disc list-inside p-4 rounded-xl`} style={{ backgroundColor: `#${activeTpl.card}` }}>
+                                {(slides[activeSlideIdx].points || []).map((pt, idx) => (
+                                  <li key={idx}>{pt}</li>
+                                ))}
+                              </ul>
+                              {slides[activeSlideIdx].customImage && (
+                                <div className="md:col-span-5 rounded-xl overflow-hidden border border-white/20 bg-black/10">
+                                  <img src={slides[activeSlideIdx].customImage} alt="Ilustrasi Slide Pollinations" className="w-full h-48 object-contain" />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Gambar / Foto Slide: Pollinations AI atau unggah manual */}
+                          <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 no-print">
+                            <div className="text-xs font-extrabold text-slate-700">Gambar / Foto Slide (Pollinations AI)</div>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              <select aria-label="Gaya gambar" value={imageStyle} onChange={(e) => { setImageStyle(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_STYLE, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                                {Object.keys(IMAGE_STYLES).map((s) => <option key={s}>{s}</option>)}
+                              </select>
+                              <select aria-label="Model gambar" value={imageModel} onChange={(e) => { setImageModel(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_MODEL, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                                {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                              </select>
+                            </div>
+                            <textarea
+                              rows="2"
+                              aria-label="Deskripsi gambar"
+                              placeholder="Deskripsi gambar yang diinginkan..."
+                              value={slides[activeSlideIdx].imagePrompt ?? slides[activeSlideIdx].visualRecommendation ?? ""}
+                              onChange={(e) => updateSlide(slides[activeSlideIdx].id, { imagePrompt: e.target.value })}
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button type="button" disabled={Boolean(genImageLoading)} onClick={() => makeSlideImages([slides[activeSlideIdx]])} className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-700 to-purple-700 text-white text-xs font-bold disabled:opacity-50">
+                                {genImageLoading || "Generate Gambar Slide Ini"}
+                              </button>
+                              <button type="button" disabled={Boolean(genImageLoading)} onClick={() => makeSlideImages(slides.filter((s) => !s.customImage))} className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-indigo-800 text-xs font-bold disabled:opacity-50">
+                                Gambar untuk Semua Slide
+                              </button>
+                              <label className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold cursor-pointer hover:bg-slate-100">
+                                Upload Gambar
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (!file) return;
+                                    const id = slides[activeSlideIdx].id;
+                                    try {
+                                      updateSlide(id, { customImage: await compressImage(await blobToDataUrl(file)) });
+                                    } catch (err) {
+                                      notify(err.message, "error");
+                                    }
+                                  }}
+                                />
+                              </label>
+                              {slides[activeSlideIdx].customImage && (
+                                <button type="button" onClick={() => updateSlide(slides[activeSlideIdx].id, { customImage: null })} className="text-xs font-bold text-rose-600 hover:underline">
+                                  Hapus Gambar
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Input Edit Slide Aktif */}
+                          <div className="space-y-3 pt-2 no-print">
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-bold text-slate-600 mb-1">Judul Slide</label>
+                                <input
+                                  value={slides[activeSlideIdx].title || ""}
+                                  onChange={(e) => {
+                                    const next = [...slides];
+                                    next[activeSlideIdx] = { ...next[activeSlideIdx], title: e.target.value };
+                                    setSlides(next);
+                                  }}
+                                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-bold text-slate-600 mb-1">Subjudul Slide</label>
+                                <input
+                                  value={slides[activeSlideIdx].subtitle || ""}
+                                  onChange={(e) => {
+                                    const next = [...slides];
+                                    next[activeSlideIdx] = { ...next[activeSlideIdx], subtitle: e.target.value };
+                                    setSlides(next);
+                                  }}
+                                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1">Poin Materi (1 poin per baris)</label>
+                              <textarea
+                                rows="4"
+                                value={(slides[activeSlideIdx].points || []).join("\n")}
+                                onChange={(e) => {
+                                  const next = [...slides];
+                                  next[activeSlideIdx] = { ...next[activeSlideIdx], points: e.target.value.split("\n") };
+                                  setSlides(next);
+                                }}
+                                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1">Catatan Pembicara (Speaker Notes)</label>
+                              <textarea
+                                rows="2"
+                                value={slides[activeSlideIdx].speakerNotes || ""}
+                                onChange={(e) => {
+                                  const next = [...slides];
+                                  next[activeSlideIdx] = { ...next[activeSlideIdx], speakerNotes: e.target.value };
+                                  setSlides(next);
+                                }}
+                                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <div className="py-12 text-center text-sm text-slate-500">
+                        Belum ada slide. Isi formulir di samping lalu klik <strong>Generate Slide AI</strong>.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. GENERATOR WORD + PENGATURAN MARGIN/SPASI + PARAFRASE AI */}
+              {menu === "word" && (
+                <div className="space-y-6">
+                  <div className="grid lg:grid-cols-12 gap-6">
+                    {/* Kolom Kiri: Formulir & Pengaturan Margin/Spasi */}
+                    <div className="lg:col-span-5 space-y-5 no-print">
+                      <form onSubmit={generateWord} className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                        <h2 className="font-extrabold text-base text-slate-900 border-b pb-2">Formulir Dokumen Word</h2>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Dokumen (18 Pilihan)</label>
+                          <select value={wordForm.docType} onChange={(e) => setWordForm({ ...wordForm, docType: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white font-semibold">
+                            {WORD_TYPES.map((t) => <option key={t}>{t}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Judul Dokumen *</label>
+                          <input required placeholder="Judul lengkap dokumen..." value={wordForm.title} onChange={(e) => setWordForm({ ...wordForm, title: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Topik Pembahasan *</label>
+                          <textarea required rows="3" placeholder="Uraikan topik atau ruang lingkup pembahasan..." value={wordForm.topic} onChange={(e) => setWordForm({ ...wordForm, topic: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input placeholder="Nama penyusun" value={wordForm.author} onChange={(e) => setWordForm({ ...wordForm, author: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                          <input placeholder="Institusi" value={wordForm.institution} onChange={(e) => setWordForm({ ...wordForm, institution: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                        </div>
+                        <button disabled={loading} className="w-full bg-[#0F172A] hover:bg-slate-800 text-white py-2.5 rounded-xl font-bold text-sm shadow">
+                          {loading ? "Menyusun Dokumen..." : "Generate Dokumen AI"}
+                        </button>
+                      </form>
+
+                      {/* Pengaturan Margin, Kertas, Font & Spasi Word */}
+                      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                        <h3 className="font-extrabold text-sm text-slate-900 border-b pb-2">Pengaturan Kertas, Margin & Spasi (.DOCX)</h3>
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Ukuran Kertas</label>
+                            <select value={wordFormat.paperSize} onChange={(e) => setWordFormat({ ...wordFormat, paperSize: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold">
+                              <option value="A4">A4 (21 x 29.7 cm)</option>
+                              <option value="F4">F4 (21.5 x 33 cm)</option>
+                              <option value="Letter">Letter (21.6 x 27.9 cm)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Spasi Baris</label>
+                            <select value={wordFormat.lineSpacing} onChange={(e) => setWordFormat({ ...wordFormat, lineSpacing: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold">
+                              <option value={1.0}>1,0 (Single)</option>
+                              <option value={1.15}>1,15</option>
+                              <option value={1.5}>1,5 (Standar Laporan)</option>
+                              <option value={2.0}>2,0 (Double / Skripsi)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Jenis Huruf</label>
+                            <select value={wordFormat.fontFamily} onChange={(e) => setWordFormat({ ...wordFormat, fontFamily: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+                              <option>Times New Roman</option>
+                              <option>Calibri</option>
+                              <option>Arial</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Ukuran Huruf</label>
+                            <select value={wordFormat.fontSize} onChange={(e) => setWordFormat({ ...wordFormat, fontSize: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+                              <option value={10}>10 pt</option>
+                              <option value={11}>11 pt</option>
+                              <option value={12}>12 pt</option>
+                              <option value={14}>14 pt</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Margin Atas (cm)</label>
+                            <input type="number" step="0.5" min="1" max="6" value={wordFormat.marginTop} onChange={(e) => setWordFormat({ ...wordFormat, marginTop: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Margin Bawah (cm)</label>
+                            <input type="number" step="0.5" min="1" max="6" value={wordFormat.marginBottom} onChange={(e) => setWordFormat({ ...wordFormat, marginBottom: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Margin Kiri (cm)</label>
+                            <input type="number" step="0.5" min="1" max="6" value={wordFormat.marginLeft} onChange={(e) => setWordFormat({ ...wordFormat, marginLeft: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                          </div>
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">Margin Kanan (cm)</label>
+                            <input type="number" step="0.5" min="1" max="6" value={wordFormat.marginRight} onChange={(e) => setWordFormat({ ...wordFormat, marginRight: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                          </div>
+                          <div className="col-span-2">
+                            <label className="block font-bold text-slate-600 mb-1">Perataan Teks</label>
+                            <select value={wordFormat.textAlign} onChange={(e) => setWordFormat({ ...wordFormat, textAlign: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+                              <option value="justify">Rata Kiri-Kanan (Justify)</option>
+                              <option value="left">Rata Kiri (Left)</option>
+                              <option value="center">Rata Tengah (Center)</option>
+                              <option value="right">Rata Kanan (Right)</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Kolom Kanan: Editor Dokumen Word & Tombol Parafrase AI */}
+                    <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4 print-area">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 no-print">
+                        <h2 className="font-extrabold text-base text-slate-900">Editor Dokumen Word</h2>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={!wordSections.length}
+                            onClick={() => setWordPreviewMode(!wordPreviewMode)}
+                            className="border border-slate-300 px-3 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40"
+                          >
+                            {wordPreviewMode ? "Mode Edit" : "Preview Halaman"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={exportDocx}
+                            disabled={!wordSections.length}
+                            className="bg-purple-700 hover:bg-purple-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40"
+                          >
+                            Download .DOCX
+                          </button>
+                        </div>
+                      </div>
+
+                      {wordSections.length ? (
+                        wordPreviewMode ? (
+                          /* Pratinjau Halaman Sesuai Margin, Font & Spasi */
+                          <div
+                            className="border border-slate-300 shadow-inner bg-white mx-auto"
+                            style={{
+                              fontFamily: wordFormat.fontFamily,
+                              fontSize: `${wordFormat.fontSize}pt`,
+                              lineHeight: wordFormat.lineSpacing,
+                              textAlign: wordFormat.textAlign,
+                              paddingTop: `${wordFormat.marginTop * 10}px`,
+                              paddingBottom: `${wordFormat.marginBottom * 10}px`,
+                              paddingLeft: `${wordFormat.marginLeft * 10}px`,
+                              paddingRight: `${wordFormat.marginRight * 10}px`,
+                            }}
+                          >
+                            <div className="text-center border-b pb-6 mb-6">
+                              <div className="font-bold uppercase text-indigo-900">{wordForm.docType}</div>
+                              <h1 className="text-xl font-bold uppercase mt-2">{wordForm.title}</h1>
+                              <p className="text-sm mt-4">{wordForm.author} — {wordForm.institution} ({wordForm.year})</p>
+                            </div>
+                            {wordPreface && (
+                              <div className="mb-6">
+                                <h2 className="text-center font-bold uppercase mb-2">KATA PENGANTAR</h2>
+                                {wordPreface.split(/\n\n+/).map((p, i) => <p key={i} className="mb-3 indent-8">{p}</p>)}
+                              </div>
+                            )}
+                            {wordSections.map((sec, idx) => (
+                              <div key={idx} className="mb-6">
+                                <h2 className="text-center font-bold uppercase mb-2">{sec.heading}</h2>
+                                {sec.subHeading && <h3 className="font-bold mb-2 text-left">{sec.subHeading}</h3>}
+                                {(sec.paragraphs || []).map((p, i) => <p key={i} className="mb-3 indent-8">{p}</p>)}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          /* Mode Edit dengan Tombol Parafrase AI per Bagian */
+                          <div className="space-y-4">
+                            {wordPreface && (
+                              <div className="border border-slate-200 rounded-xl p-3.5 space-y-1.5 bg-slate-50/50">
+                                <div className="text-xs font-extrabold text-slate-700">KATA PENGANTAR</div>
+                                <textarea
+                                  rows="3"
+                                  value={wordPreface}
+                                  onChange={(e) => setWordPreface(e.target.value)}
+                                  className="w-full text-sm bg-white border border-slate-200 rounded-lg p-2.5 outline-none"
+                                />
+                              </div>
+                            )}
+
+                            {wordSections.map((sec, idx) => (
+                              <div key={idx} className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                                  <span className="text-xs font-extrabold text-purple-800 uppercase">Bagian #{idx + 1}</span>
+                                  {/* Tombol Parafrase AI & Alat Penyuntingan */}
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {aiSectionLoadingIdx === idx ? (
+                                      <span className="text-xs font-bold text-purple-700 animate-pulse">⏳ AI menyunting teks...</span>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAiWordEdit(idx, "paraphrase")}
+                                          className="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 text-[11px] font-bold"
+                                        >
+                                          ✨ Parafrase AI
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAiWordEdit(idx, "grammar")}
+                                          className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[11px] font-bold"
+                                        >
+                                          ✓ Tata Bahasa
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAiWordEdit(idx, "expand")}
+                                          className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[11px] font-bold"
+                                        >
+                                          + Kembangkan
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAiWordEdit(idx, "summarize")}
+                                          className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold"
+                                        >
+                                          - Ringkas
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <input
+                                  value={sec.heading || ""}
+                                  onChange={(e) => {
+                                    const next = [...wordSections];
+                                    next[idx] = { ...next[idx], heading: e.target.value };
+                                    setWordSections(next);
+                                  }}
+                                  placeholder="Judul BAB"
+                                  className="w-full font-bold text-sm border border-slate-200 rounded-lg px-2.5 py-1.5"
+                                />
+                                <input
+                                  value={sec.subHeading || ""}
+                                  onChange={(e) => {
+                                    const next = [...wordSections];
+                                    next[idx] = { ...next[idx], subHeading: e.target.value };
+                                    setWordSections(next);
+                                  }}
+                                  placeholder="Sub-BAB"
+                                  className="w-full font-semibold text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
+                                />
+                                <textarea
+                                  rows="5"
+                                  value={(sec.paragraphs || []).join("\n\n")}
+                                  onChange={(e) => {
+                                    const next = [...wordSections];
+                                    next[idx] = { ...next[idx], paragraphs: e.target.value.split(/\n\n+/) };
+                                    setWordSections(next);
+                                  }}
+                                  className="w-full text-sm border border-slate-200 rounded-lg p-2.5 leading-relaxed"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      ) : (
+                        <div className="py-12 text-center text-sm text-slate-500">
+                          Belum ada draf dokumen. Isi formulir lalu klik <strong>Generate Dokumen AI</strong>.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 4. RIWAYAT DOKUMEN */}
+              {menu === "history" && (
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-extrabold text-base">Riwayat Dokumen</h2>
+                    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari nama atau jenis..." className="border border-slate-300 rounded-xl px-3 py-1.5 text-sm" />
+                  </div>
+                  <div className="divide-y">
+                    {filteredDocs.map((d) => (
+                      <div key={d.id} className="py-3 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-bold text-sm">{d.name}</div>
+                          <div className="text-xs text-slate-500">{d.type} • {d.subType || ""} • {d.date}</div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => {
+                              if (d.type === "PPTX" && d.payload) {
+                                setPptForm(d.payload.pptForm);
+                                setSlides((d.payload.slides || []).map(normalizeSlide));
+                                setActiveSlideIdx(0);
+                                setMenu("ppt");
+                              } else if (d.type === "DOCX" && d.payload) {
+                                setWordForm(d.payload.wordForm);
+                                if (d.payload.wordFormat) setWordFormat(d.payload.wordFormat);
+                                setWordPreface(d.payload.wordPreface || "");
+                                setWordSections(d.payload.wordSections || []);
+                                setWordBibliography(d.payload.wordBibliography || []);
+                                setMenu("word");
+                              }
+                            }}
+                            className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50"
+                          >
+                            Buka / Edit
+                          </button>
+                          <button
+                            onClick={() => setDocs((prev) => prev.filter((x) => x.id !== d.id))}
+                            className="text-xs font-bold px-3 py-1.5 rounded-lg text-rose-600 border border-rose-200 hover:bg-rose-50"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    {!filteredDocs.length && <p className="text-sm text-slate-500 py-4">Belum ada dokumen tersimpan.</p>}
+                  </div>
+                </div>
+              )}
+
+              {/* 5. TEMPLATE DOKUMEN */}
+              {menu === "templates" && (
+                <div className="grid md:grid-cols-2 gap-5">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                    <h2 className="font-extrabold mb-3">10 Template PowerPoint</h2>
+                    <ul className="space-y-2 text-sm">
+                      {PPT_TEMPLATES.map((t) => (
+                        <li
+                          key={t.name}
+                          onClick={() => {
+                            setPptForm({ ...pptForm, template: t.name });
+                            setMenu("ppt");
+                          }}
+                          className="p-2.5 rounded-xl bg-slate-50 hover:bg-purple-50 cursor-pointer flex justify-between items-center font-medium"
+                        >
+                          <span>{t.name}</span>
+                          <span className="text-xs text-purple-700 font-bold">Gunakan →</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                    <h2 className="font-extrabold mb-3">18 Jenis Dokumen Word</h2>
+                    <div className="grid grid-cols-2 gap-2">
+                      {WORD_TYPES.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            setWordForm({ ...wordForm, docType: t });
+                            setMenu("word");
+                          }}
+                          className="p-2.5 rounded-xl bg-slate-50 hover:bg-purple-50 text-xs font-bold text-slate-800 border border-slate-200"
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 6. PENGATURAN API KEY (MODEL GEMINI TERBARU + POLLINATIONS) */}
+              {menu === "settings" && (
+                <div className="bg-white p-6 rounded-2xl border border-slate-200 max-w-xl space-y-4">
+                  <h2 className="font-extrabold text-base">Pengaturan API Key</h2>
+                  <div className="p-3 rounded-xl bg-slate-900 text-slate-200 text-xs space-y-1">
+                    <div>Gemini API Key: <strong>{apiKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
+                    <div>OpenAI API Key: <strong>{openaiKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
+                    <div>Pollinations API Key: <strong>{pollinationsKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Pilihan Generate AI (teks PPT & Word)</label>
+                    <select
+                      value={provider}
+                      onChange={(e) => {
+                        const p = e.target.value;
+                        setProvider(p);
+                        localStorage.setItem(STORAGE_KEYS.PROVIDER, p);
+                        setApiStatus((p === "openai" ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
+                      }}
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold"
+                    >
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openai">OpenAI (ChatGPT)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Model {providerName}</label>
+                    <select
+                      value={model}
+                      onChange={(e) => {
+                        if (isOpenAI) {
+                          setOpenaiModel(e.target.value);
+                          localStorage.setItem(STORAGE_KEYS.OPENAI_MODEL, e.target.value);
+                        } else {
+                          setGeminiModel(e.target.value);
+                          localStorage.setItem(STORAGE_KEYS.MODEL, e.target.value);
+                        }
+                        setApiStatus((isOpenAI ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
+                      }}
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold"
+                    >
+                      {(isOpenAI ? OPENAI_MODELS : GEMINI_MODELS).map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {[
+                    ["Gemini API Key (aistudio.google.com)", keyInput, setKeyInput, "Tempel Gemini API Key..."],
+                    ["OpenAI API Key (platform.openai.com)", openaiInput, setOpenaiInput, "Tempel OpenAI API Key (sk-...)"],
+                    ["Pollinations API Key (enter.pollinations.ai), untuk gambar slide", pollinationsInput, setPollinationsInput, "Tempel Pollinations API Key..."],
+                  ].map(([label, value, setter, placeholder]) => (
+                    <div key={label}>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">{label}</label>
+                      <input type="password" autoComplete="off" value={value} onChange={(e) => setter(e.target.value)} placeholder={placeholder} className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono" />
+                    </div>
+                  ))}
+                  <p className="text-xs text-slate-500">Key hanya disimpan di browser ini. Langganan ChatGPT Plus tidak termasuk saldo API OpenAI; API ditagih terpisah.</p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button onClick={saveApiKey} className="bg-purple-700 hover:bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                      Simpan Key
+                    </button>
+                    <button onClick={testApiKey} disabled={loading} className="bg-[#0F172A] hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50">
+                      Tes Koneksi {providerName}
+                    </button>
+                    <button
+                      onClick={() => {
+                        [STORAGE_KEYS.API_KEY, STORAGE_KEYS.OPENAI_KEY, STORAGE_KEYS.POLLINATIONS_KEY].forEach((k) => localStorage.removeItem(k));
+                        setApiKey("");
+                        setOpenaiKey("");
+                        setPollinationsKey("");
+                        setApiStatus("Dihapus");
+                        notify("Semua API Key telah dihapus.", "info");
+                      }}
+                      className="border border-rose-300 text-rose-600 px-4 py-2 rounded-xl text-xs font-bold hover:bg-rose-50"
+                    >
+                      Hapus Semua Key
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 7. PANDUAN PENGGUNAAN */}
+              {menu === "guide" && (
+                <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-3 text-sm leading-relaxed">
+                  <h2 className="font-extrabold text-base">Panduan Penggunaan RIVORA SMART OFFICE</h2>
+                  <p>1. Buka menu <strong>Pengaturan API Key</strong>, pilih <strong>Google Gemini</strong> atau <strong>OpenAI (ChatGPT)</strong>, masukkan API Key-nya, klik <strong>Simpan Key</strong>, lalu <strong>Tes Koneksi</strong>. Untuk gambar slide, isi juga Pollinations API Key.</p>
+                  <p>2. Di <strong>Generator PowerPoint</strong>, Anda dapat membuat seluruh presentasi sekaligus maupun menekan tombol <strong>Buat Ulang Slide (AI)</strong> untuk memperbarui satu slide tertentu.</p>
+                  <p>3. Di <strong>Generator Word</strong>, atur ukuran kertas, margin (cm), dan spasi baris sebelum mengunduh <strong>.DOCX</strong>, serta gunakan tombol <strong>Parafrase AI</strong> pada tiap BAB untuk menyempurnakan gaya bahasa.</p>
+                </div>
+              )}
+
+              {/* 8. ADMIN PANEL */}
+              {menu === "admin" && (
+                <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                  {!isAdmin ? (
+                    <div className="max-w-sm space-y-3">
+                      <h2 className="font-extrabold">Login Admin Panel</h2>
+                      <input type="password" value={adminPin} onChange={(e) => setAdminPin(e.target.value)} placeholder="Masukkan PIN Admin (default: admin123)" className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
+                      <button
+                        onClick={() => {
+                          if (adminPin === "admin123") {
+                            sessionStorage.setItem(STORAGE_KEYS.ADMIN_AUTH, "1");
+                            setIsAdmin(true);
+                            notify("Berhasil masuk ke Admin Panel.", "success");
+                          } else {
+                            notify("PIN Admin salah.", "error");
+                          }
+                        }}
+                        className="bg-[#0F172A] text-white px-4 py-2 rounded-xl text-xs font-bold"
+                      >
+                        Masuk Admin Panel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between border-b pb-3">
+                        <h2 className="font-extrabold text-base">Log Aktivitas Sistem</h2>
+                        <button onClick={() => { sessionStorage.removeItem(STORAGE_KEYS.ADMIN_AUTH); setIsAdmin(false); }} className="text-xs font-bold border px-3 py-1.5 rounded-xl">
+                          Kunci / Logout
+                        </button>
+                      </div>
+                      <ul className="divide-y text-sm">
+                        {logs.map((l) => (
+                          <li key={l.id} className="py-2 flex justify-between gap-2">
+                            <span>{l.action}</span>
+                            <span className="text-slate-400 text-xs shrink-0">{l.time}</span>
+                          </li>
+                        ))}
+                        {!logs.length && <li className="py-2 text-slate-500">Belum ada aktivitas tercatat.</li>}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </main>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
