@@ -37,41 +37,39 @@
     // Kunci Penyimpanan Lokal
     const STORAGE_KEYS = {
       API_KEY: "rivora_gemini_api_key_v2",
+      POLLINATIONS_KEY: "rivora_pollinations_api_key_v1",
       MODEL: "rivora_gemini_model_v2",
       DOCS: "rivora_documents_v2",
       ADMIN_AUTH: "rivora_admin_auth_v2",
       LOGS: "rivora_activity_logs_v2",
     };
 
-    // Daftar Model Google Gemini Terbaru (Mendukung API Key Google AI Studio Terbaru)
-    const GEMINI_MODELS = [
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Terbaru & Tercepat - Rekomendasi)" },
-      { id: "gemini-3-pro-preview", label: "Gemini 3 Pro Preview (Analisis Akademik & Penalaran Mendalam)" },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Stabil & Seimbang)" },
-    ];
-
-    // 10 Template Desain PowerPoint Profesional
     const PPT_TEMPLATES = [
-      { name: "Professional Corporate", bg: "0F172A", accent: "6D28D9", text: "FFFFFF", card: "1E293B" },
-      { name: "Modern Education", bg: "1E3A8A", accent: "7C3AED", text: "FFFFFF", card: "1E40AF" },
-      { name: "Academic Presentation", bg: "F8FAFC", accent: "1E3A8A", text: "0F172A", card: "E2E8F0" },
-      { name: "Minimalist", bg: "FFFFFF", accent: "4F46E5", text: "111827", card: "F3F4F6" },
-      { name: "Medical and Healthcare", bg: "F0FDFA", accent: "0D9488", text: "134E4A", card: "CCFBF1" },
-      { name: "Business and Entrepreneurship", bg: "1E1B4B", accent: "8B5CF6", text: "EEF2FF", card: "312E81" },
-      { name: "Technology and Digital", bg: "090D16", accent: "3B82F6", text: "E2E8F0", card: "111827" },
-      { name: "Research Presentation", bg: "FFFFFF", accent: "312E81", text: "1E293B", card: "EEF2FF" },
-      { name: "Creative Infographic", bg: "FAF5FF", accent: "9333EA", text: "3B0764", card: "F3E8FF" },
-      { name: "Elegant Seminar", bg: "172554", accent: "A855F7", text: "F8FAFC", card: "1E3A8A" },
+      { name: "Professional Corporate", bg: "0F172A", card: "1E293B", accent: "818CF8", text: "F8FAFC" },
+      { name: "Modern Education", bg: "FFFFFF", card: "F1F5F9", accent: "4F46E5", text: "0F172A" },
+      { name: "Academic Presentation", bg: "F8FAFC", card: "E2E8F0", accent: "1E3A8A", text: "0F172A" },
+      { name: "Minimalist", bg: "FFFFFF", card: "F4F4F5", accent: "18181B", text: "27272A" },
+      { name: "Medical and Healthcare", bg: "F0FDFA", card: "CCFBF1", accent: "0D9488", text: "134E4A" },
+      { name: "Business and Entrepreneurship", bg: "1E1B4B", card: "312E81", accent: "A78BFA", text: "EEF2FF" },
+      { name: "Technology and Digital", bg: "090D16", card: "111827", accent: "3B82F6", text: "E2E8F0" },
+      { name: "Research Presentation", bg: "FFFFFF", card: "EEF2FF", accent: "312E81", text: "1E293B" },
+      { name: "Creative Infographic", bg: "FAF5FF", card: "F3E8FF", accent: "9333EA", text: "3B0764" },
+      { name: "Elegant Seminar", bg: "172554", card: "1E3A8A", accent: "C084FC", text: "F8FAFC" },
     ];
 
-    // 18 Jenis Dokumen Microsoft Word
     const WORD_TYPES = [
       "Makalah", "Artikel Ilmiah", "Proposal Penelitian", "Skripsi",
       "Laporan Penelitian", "Laporan Kegiatan", "Modul Pembelajaran",
       "Rencana Pembelajaran Semester (RPS)", "Rencana Tugas Mahasiswa (RTM)",
       "Buku Ajar", "Surat Resmi", "Berita Acara", "Undangan",
       "Laporan Administrasi", "SOP", "Instrumen Penelitian",
-      "Kisi-Kisi Soal", "Dokumen Bebas sesuai instruksi pengguna"
+      "Kisi-Kisi Soal", "Dokumen Bebas"
+    ];
+
+    const GEMINI_MODELS = [
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Terbaru & Cepat)" },
+      { id: "gemini-3-pro-preview", label: "Gemini 3 Pro Preview (Analisis Mendalam)" },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Stabil)" },
     ];
 
     const NAV_ITEMS = [
@@ -94,54 +92,136 @@
       }
     }
 
-    // Fungsi Panggilan Google Gemini API
     async function callGemini(apiKey, model, prompt, systemInstruction = "") {
       if (!apiKey || !apiKey.trim()) {
-        throw new Error("API Key belum diatur. Silakan buka menu 'Pengaturan API Key' dan masukkan API Key dari Google AI Studio.");
+        throw new Error("API Key belum diatur. Silakan buka menu Pengaturan API Key terlebih dahulu.");
       }
-
-      const activeModel = GEMINI_MODELS.some((m) => m.id === model) ? model : "gemini-3-flash-preview";
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
-      const payload = {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+      const body = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.65 },
       };
-
       if (systemInstruction) {
-        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+        body.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
 
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
-
       const data = await res.json();
       if (!res.ok) {
-        const errMessage = data?.error?.message || `HTTP ${res.status}: Gagal menghubungi Gemini API.`;
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
-          throw new Error(`API Key tidak valid atau akses ditolak (${errMessage}). Pastikan menggunakan model terbaru seperti Gemini 3 Flash Preview.`);
-        }
-        if (res.status === 429) {
-          throw new Error(`Kuota API Gemini habis atau batas permintaan tercapai (${errMessage}).`);
-        }
-        throw new Error(errMessage);
+        throw new Error(data?.error?.message || `HTTP ${res.status}: Gagal menghubungi Gemini API.`);
       }
-
       return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     }
 
-    // Ekstrak JSON dari respons AI secara aman
-    function parseJsonLoose(text) {
-      const cleaned = text.replace(/```json|```/gi, "").trim();
-      const start = cleaned.indexOf("{");
-      const end = cleaned.lastIndexOf("}");
-      if (start !== -1 && end !== -1) {
-        return JSON.parse(cleaned.slice(start, end + 1));
+    // Ekstrak JSON dari respons AI secara aman & perbaiki string terpotong/newline mentah
+    function sanitizeJsonString(raw) {
+      let out = "";
+      let inString = false;
+      let escaped = false;
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (escaped) {
+          out += ch;
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\") {
+          out += ch;
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          out += ch;
+          continue;
+        }
+        if (inString && (ch === "\n" || ch === "\r")) {
+          out += "\\n";
+          continue;
+        }
+        out += ch;
       }
-      return JSON.parse(cleaned);
+      if (inString) out += '"';
+      return out;
+    }
+
+    function parseJsonLoose(text) {
+      let cleaned = String(text || "")
+        .replace(/```json|```/gi, "")
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .trim();
+
+      const start = cleaned.indexOf("{");
+      if (start !== -1) {
+        const end = cleaned.lastIndexOf("}");
+        cleaned = end > start ? cleaned.slice(start, end + 1) : cleaned.slice(start);
+      }
+
+      const candidates = [
+        cleaned,
+        cleaned.replace(/,\s*([}\]])/g, "$1"),
+        sanitizeJsonString(cleaned),
+        sanitizeJsonString(cleaned).replace(/,\s*([}\]])/g, "$1"),
+      ];
+
+      for (const candidate of candidates) {
+        try {
+          return JSON.parse(candidate);
+        } catch (_) {}
+      }
+
+      // Fallback terakhir: tutup kurung/siku yang belum seimbang
+      let fixed = sanitizeJsonString(cleaned).replace(/,\s*([}\]])/g, "$1");
+      let braces = 0;
+      let brackets = 0;
+      for (const ch of fixed) {
+        if (ch === "{") braces++;
+        else if (ch === "}") braces--;
+        else if (ch === "[") brackets++;
+        else if (ch === "]") brackets--;
+      }
+      while (brackets > 0) { fixed += "]"; brackets--; }
+      while (braces > 0) { fixed += "}"; braces--; }
+      return JSON.parse(fixed);
+    }
+
+    // Generate Gambar Slide via Pollinations (mendukung API Key kombinasi dengan Gemini)
+    async function generatePollinationsSlideImage(promptText, pollinationsKey, ratio = "16:9") {
+      const cleanPrompt = encodeURIComponent(
+        `${promptText}, modern presentation illustration, clean editorial visual, no text watermark`
+      );
+      const width = ratio === "4:3" ? 1024 : 1280;
+      const height = ratio === "4:3" ? 768 : 720;
+      const endpoints = [
+        pollinationsKey
+          ? `https://gen.pollinations.ai/image/${cleanPrompt}?width=${width}&height=${height}&model=flux&nologo=true&key=${encodeURIComponent(pollinationsKey)}`
+          : null,
+        `https://image.pollinations.ai/prompt/${cleanPrompt}?width=${width}&height=${height}&nologo=true${pollinationsKey ? `&key=${encodeURIComponent(pollinationsKey)}` : ""}`,
+      ].filter(Boolean);
+
+      let lastErr = null;
+      for (const url of endpoints) {
+        try {
+          const headers = pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {};
+          const res = await fetch(url, { headers });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          return await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw new Error(lastErr?.message || "Gagal memuat gambar dari Pollinations.");
     }
 
     function App() {
@@ -150,7 +230,9 @@
 
       // State API Key & Model Terbaru
       const [apiKey, setApiKey] = useState(() => localStorage.getItem(STORAGE_KEYS.API_KEY) || "");
+      const [pollinationsKey, setPollinationsKey] = useState(() => localStorage.getItem(STORAGE_KEYS.POLLINATIONS_KEY) || "");
       const [keyInput, setKeyInput] = useState("");
+      const [pollinationsInput, setPollinationsInput] = useState("");
       const [model, setModel] = useState(() => {
         const saved = localStorage.getItem(STORAGE_KEYS.MODEL);
         return GEMINI_MODELS.some((m) => m.id === saved) ? saved : "gemini-3-flash-preview";
@@ -161,6 +243,7 @@
 
       const [loading, setLoading] = useState(false);
       const [regenSlideLoading, setRegenSlideLoading] = useState(false);
+      const [genImageLoading, setGenImageLoading] = useState(false);
       const [aiSectionLoadingIdx, setAiSectionLoadingIdx] = useState(null);
       const [statusMsg, setStatusMsg] = useState({ text: "", type: "info" });
 
@@ -213,7 +296,7 @@
         textAlign: "justify", // justify | left | center | right
         showPageNumbers: true,
         headerText: "RIVORA SMART OFFICE — Dokumen Resmi",
-        footerText: "Smart Office AI",
+        footerText: "Dihasilkan dengan Smart Office AI",
       });
 
       const [wordPreface, setWordPreface] = useState("");
@@ -233,9 +316,7 @@
         localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
       }, [logs]);
 
-      const notify = (text, type = "info") => {
-        setStatusMsg({ text, type });
-      };
+      const notify = (text, type = "info") => setStatusMsg({ text, type });
 
       const addLog = (action) => {
         setLogs((prev) => [
@@ -244,19 +325,28 @@
         ]);
       };
 
-      // Simpan & Tes API Key
+      // Simpan & Tes API Key (Kombinasi Gemini + Pollinations)
       const saveApiKey = () => {
-        if (!keyInput.trim()) {
-          notify("Masukkan API Key terlebih dahulu.", "error");
+        const nextGemini = keyInput.trim() || apiKey;
+        const nextPolli = pollinationsInput.trim();
+        if (!nextGemini && !nextPolli) {
+          notify("Masukkan Gemini API Key atau Pollinations API Key terlebih dahulu.", "error");
           return;
         }
-        localStorage.setItem(STORAGE_KEYS.API_KEY, keyInput.trim());
+        if (keyInput.trim()) {
+          localStorage.setItem(STORAGE_KEYS.API_KEY, keyInput.trim());
+          setApiKey(keyInput.trim());
+          setKeyInput("");
+        }
+        if (nextPolli) {
+          localStorage.setItem(STORAGE_KEYS.POLLINATIONS_KEY, nextPolli);
+          setPollinationsKey(nextPolli);
+          setPollinationsInput("");
+        }
         localStorage.setItem(STORAGE_KEYS.MODEL, model);
-        setApiKey(keyInput.trim());
-        setKeyInput("");
         setApiStatus("Tersimpan (Disembunyikan)");
-        notify("API Key berhasil disimpan dengan aman.", "success");
-        addLog(`Menyimpan API Key & memilih model ${model}`);
+        notify("Kombinasi API Key berhasil disimpan dengan aman.", "success");
+        addLog(`Menyimpan API Key (Gemini${nextPolli ? " + Pollinations" : ""}) & model ${model}`);
       };
 
       const testApiKey = async () => {
@@ -294,138 +384,55 @@ Aturan:
           const prompt = `Buat presentasi PowerPoint dalam JSON murni dengan format persis:
 {"slides":[{"title":"...","subtitle":"...","points":["..."],"visualRecommendation":"...","speakerNotes":"..."}]}
 
-Detail Presentasi:
-- Judul: ${pptForm.title}
-- Topik: ${pptForm.topic}
-- Instruksi Tambahan: ${pptForm.description || "-"}
-- Tujuan: ${pptForm.purpose}
-- Audiens: ${pptForm.audience}
-- Jumlah Slide: ${pptForm.slideCount}
-- Kedalaman: ${pptForm.depth}
-- Bahasa: ${pptForm.language}
-- Penyusun: ${pptForm.author || "-"} (${pptForm.institution || "-"})`;
-
-          const raw = await callGemini(apiKey, model, prompt, sys);
-          const parsed = parseJsonLoose(raw);
-          const list = Array.isArray(parsed.slides) ? parsed.slides : [];
-          if (!list.length) throw new Error("AI tidak mengembalikan daftar slide yang valid.");
-
-          setSlides(list);
-          setActiveSlideIdx(0);
-          notify(`Berhasil membuat ${list.length} slide presentasi!`, "success");
-          addLog(`Generate PPT: ${pptForm.title} (${list.length} slide)`);
-        } catch (err) {
-          notify(err.message, "error");
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      // Fitur 1A: Regenerasi Satu Slide Tertentu Menggunakan AI
-      const regenerateSingleSlide = async (idx) => {
-        const target = slides[idx];
-        if (!target) return;
-        setRegenSlideLoading(true);
-        notify(`AI sedang menyusun ulang Slide #${idx + 1}...`, "info");
-        try {
-          const sys = "Anda adalah pakar desain presentasi. Perbarui dan tingkatkan kualitas 1 slide berikut agar lebih tajam, menarik, terstruktur, dan bebas pengulangan. Balas HANYA JSON valid tanpa markdown.";
-          const prompt = `Konteks Presentasi: "${pptForm.title}" (Topik: ${pptForm.topic}).
-Slide ke-${idx + 1} dari ${slides.length}.
-Judul saat ini: "${target.title}"
-Subjudul saat ini: "${target.subtitle || ""}"
-Poin saat ini: ${(target.points || []).join("; ")}
-
-Buat ulang konten slide ini dalam JSON valid:
-{"title":"...","subtitle":"...","points":["..."],"visualRecommendation":"...","speakerNotes":"..."}`;
-
-          const raw = await callGemini(apiKey, model, prompt, sys);
-          const updated = parseJsonLoose(raw);
-
-          setSlides((prev) => {
-            const next = [...prev];
-            next[idx] = {
-              ...next[idx],
-              title: updated.title || target.title,
-              subtitle: updated.subtitle || "",
-              points: Array.isArray(updated.points) ? updated.points : target.points,
-              visualRecommendation: updated.visualRecommendation || target.visualRecommendation || "",
-              speakerNotes: updated.speakerNotes || target.speakerNotes || "",
-            };
-            return next;
-          });
-          notify(`Slide #${idx + 1} berhasil dibuat ulang oleh AI!`, "success");
-          addLog(`Regenerasi AI Slide #${idx + 1} pada "${pptForm.title}"`);
-        } catch (err) {
-          notify("Gagal membuat ulang slide: " + err.message, "error");
-        } finally {
-          setRegenSlideLoading(false);
-        }
-      };
-
       // Ekspor File Asli .PPTX
       const exportPptx = async () => {
         if (!slides.length) return;
         const tpl = PPT_TEMPLATES.find((t) => t.name === pptForm.template) || PPT_TEMPLATES[0];
         const pptx = new PptxGenJS();
         pptx.layout = pptForm.ratio === "4:3" ? "LAYOUT_4x3" : "LAYOUT_16x9";
-        pptx.title = pptForm.title || "Presentasi Rivora";
         pptx.author = pptForm.author || "Rivora Smart Office";
+        pptx.title = pptForm.title || "Presentasi";
 
         slides.forEach((s, idx) => {
           const slide = pptx.addSlide();
           slide.background = { color: tpl.bg };
-
-          // Garis aksen atas
-          slide.addShape(pptx.ShapeType.rect, {
-            x: 0, y: 0, w: "100%", h: 0.14,
-            fill: { color: tpl.accent },
-          });
+          slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: "100%", h: 0.12, fill: { color: tpl.accent } });
 
           slide.addText(s.title || `Slide ${idx + 1}`, {
-            x: 0.6, y: 0.4, w: "88%", h: 0.75,
-            fontSize: 25, bold: true, color: tpl.text, fontFace: "Calibri",
+            x: 0.6, y: 0.35, w: "88%", h: 0.7,
+            fontSize: 24, bold: true, color: tpl.text, fontFace: "Calibri",
           });
 
           if (s.subtitle) {
             slide.addText(s.subtitle, {
-              x: 0.6, y: 1.15, w: "88%", h: 0.45,
+              x: 0.6, y: 1.05, w: "88%", h: 0.45,
               fontSize: 14, italic: true, color: tpl.accent, fontFace: "Calibri",
             });
           }
 
-          slide.addShape(pptx.ShapeType.roundRect, {
-            x: 0.6, y: 1.7, w: "88%", h: 3.1,
-            fill: { color: tpl.card }, rectRadius: 0.08,
-          });
-
+          const hasImg = Boolean(s.customImage);
           const bullets = (s.points || []).map((b) => ({
             text: b,
-            options: { bullet: true, paraSpaceAfter: 8 },
+            options: { bullet: { type: "bullet", color: tpl.accent }, color: tpl.text, fontSize: 15, paraSpaceAfter: 8 },
           }));
 
-          slide.addText(bullets.length ? bullets : [{ text: "Konten slide" }], {
-            x: 0.8, y: 1.85, w: "84%", h: 2.8,
-            fontSize: 15, color: tpl.text, valign: "top", fontFace: "Calibri",
+          slide.addText(bullets.length ? bullets : [{ text: "Konten slide", options: { color: tpl.text } }], {
+            x: 0.6, y: 1.65, w: hasImg ? "52%" : "88%", h: 3.3, valign: "top", fontFace: "Calibri",
           });
 
-          if (s.visualRecommendation) {
-            slide.addText(`Saran Visual: ${s.visualRecommendation}`, {
-              x: 0.6, y: 4.92, w: "80%", h: 0.35,
-              fontSize: 10, italic: true, color: tpl.text,
+          if (hasImg) {
+            slide.addImage({
+              data: s.customImage,
+              x: 6.1, y: 1.65, w: 3.3, h: 3.2,
+              sizing: { type: "contain", w: 3.3, h: 3.2 },
             });
           }
-
-          slide.addText(`${idx + 1} / ${slides.length}`, {
-            x: 8.8, y: 4.92, w: 0.8, h: 0.35,
-            fontSize: 10, bold: true, align: "right", color: tpl.accent,
-          });
 
           if (s.speakerNotes) slide.addNotes(s.speakerNotes);
         });
 
         const filename = `${(pptForm.title || "presentasi").replace(/[^a-zA-Z0-9-_ ]/g, "").trim().replace(/\s+/g, "_")}.pptx`;
         await pptx.writeFile({ fileName: filename });
-
         setDocs((prev) => [
           {
             id: Date.now(),
@@ -442,21 +449,21 @@ Buat ulang konten slide ini dalam JSON valid:
       };
 
       // =========================================================================
-      // GENERATOR WORD + PENGATURAN MARGIN/SPASI + PARAFRASE AI
+      // GENERATOR WORD + PENGATURAN MARGIN/SPASI + TOMBOL PARAFRASE AI
       // =========================================================================
       const generateWord = async (e) => {
         e.preventDefault();
         setLoading(true);
-        notify("Gemini AI sedang menyusun dokumen Word secara sistematis...", "info");
+        notify("Gemini AI sedang menyusun dokumen Word...", "info");
         try {
-          const sys = `Anda adalah Senior Academic & Official Document Writer. Susun dokumen "${wordForm.docType}" dalam format JSON valid tanpa markdown.
+          const sys = `Anda adalah Senior Academic Writer & Editor Profesional Indonesia. Susun dokumen "${wordForm.docType}" dalam JSON valid tanpa markdown.
 Aturan:
-1. Sesuaikan struktur BAB/Bagian dengan jenis dokumen "${wordForm.docType}".
-2. Gunakan bahasa Indonesia formal dan akademis, dengan paragraf yang koheren (pisahkan antar-paragraf dengan \\n\\n).
-3. Jangan pernah mengarang nama penulis, judul jurnal, atau DOI fiktif di Daftar Pustaka; beri catatan "[Verifikasi Sumber Asli]".`;
+1. Gunakan Bahasa Indonesia formal dan akademis.
+2. Pisahkan paragraf dengan \\n\\n.
+3. Jangan pernah mengarang DOI atau jurnal fiktif pada daftar pustaka; beri penanda "[Perlu Verifikasi Sumber Asli]".`;
 
-          const prompt = `Buat dokumen Microsoft Word dalam JSON murni dengan format persis:
-{"preface":"Kata pengantar singkat...","sections":[{"heading":"BAB I. PENDAHULUAN","subHeading":"1.1 Latar Belakang","paragraphs":["Paragraf 1...","Paragraf 2..."]}],"bibliography":["Referensi 1 [Verifikasi Sumber Asli]"]}
+          const prompt = `Buat dokumen Word dalam JSON valid dengan format persis:
+{"preface":"...","sections":[{"heading":"BAB I. PENDAHULUAN","subHeading":"1.1 Latar Belakang","paragraphs":["Paragraf 1","Paragraf 2"]}],"bibliography":["Referensi 1 [Perlu Verifikasi Sumber Asli]"]}
 
 Detail Dokumen:
 - Jenis Dokumen: ${wordForm.docType}
@@ -464,8 +471,6 @@ Detail Dokumen:
 - Topik: ${wordForm.topic}
 - Tujuan: ${wordForm.purpose}
 - Instruksi Khusus: ${wordForm.instructions || "-"}
-- Target Halaman: ${wordForm.pageCount} halaman
-- Bahasa: ${wordForm.language}
 - Penyusun: ${wordForm.author || "-"} (${wordForm.institution || "-"}, ${wordForm.year})`;
 
           const raw = await callGemini(apiKey, model, prompt, sys);
@@ -474,7 +479,7 @@ Detail Dokumen:
           setWordSections(Array.isArray(parsed.sections) ? parsed.sections : []);
           setWordBibliography(Array.isArray(parsed.bibliography) ? parsed.bibliography : []);
           setWordPreviewMode(false);
-          notify("Draf dokumen Word siap disunting & diatur margin/spasinya!", "success");
+          notify(`Dokumen "${wordForm.docType}" berhasil dibuat!`, "success");
           addLog(`Generate Word (${wordForm.docType}): ${wordForm.title}`);
         } catch (err) {
           notify(err.message, "error");
@@ -1091,11 +1096,64 @@ Detail Dokumen:
                                 {slides[activeSlideIdx].subtitle}
                               </p>
                             )}
-                            <ul className="mt-4 space-y-1.5 text-sm list-disc list-inside p-4 rounded-xl" style={{ backgroundColor: `#${activeTpl.card}` }}>
-                              {(slides[activeSlideIdx].points || []).map((pt, idx) => (
-                                <li key={idx}>{pt}</li>
-                              ))}
-                            </ul>
+                            <div className={`mt-4 grid gap-4 ${slides[activeSlideIdx].customImage ? "md:grid-cols-12 items-start" : "grid-cols-1"}`}>
+                              <ul className={`${slides[activeSlideIdx].customImage ? "md:col-span-7" : ""} space-y-1.5 text-sm list-disc list-inside p-4 rounded-xl`} style={{ backgroundColor: `#${activeTpl.card}` }}>
+                                {(slides[activeSlideIdx].points || []).map((pt, idx) => (
+                                  <li key={idx}>{pt}</li>
+                                ))}
+                              </ul>
+                              {slides[activeSlideIdx].customImage && (
+                                <div className="md:col-span-5 rounded-xl overflow-hidden border border-white/20 bg-black/10">
+                                  <img src={slides[activeSlideIdx].customImage} alt="Ilustrasi Slide Pollinations" className="w-full h-48 object-cover" />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Tombol Generate Gambar Pollinations + Upload Manual */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 no-print">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={genImageLoading}
+                                onClick={() => handleGenerateSlideImagePollinations(activeSlideIdx)}
+                                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white text-xs font-bold disabled:opacity-50"
+                              >
+                                {genImageLoading ? "⏳ Membuat Gambar Pollinations..." : "🎨 Generate Gambar Slide (Pollinations)"}
+                              </button>
+                              <label className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold cursor-pointer hover:bg-slate-100">
+                                Upload Gambar
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const reader = new FileReader();
+                                    reader.onload = (ev) => {
+                                      const next = [...slides];
+                                      next[activeSlideIdx] = { ...next[activeSlideIdx], customImage: ev.target?.result };
+                                      setSlides(next);
+                                    };
+                                    reader.readAsDataURL(file);
+                                  }}
+                                />
+                              </label>
+                            </div>
+                            {slides[activeSlideIdx].customImage && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = [...slides];
+                                  next[activeSlideIdx] = { ...next[activeSlideIdx], customImage: null };
+                                  setSlides(next);
+                                }}
+                                className="text-xs font-bold text-rose-600 hover:underline"
+                              >
+                                Hapus Gambar
+                              </button>
+                            )}
                           </div>
 
                           {/* Input Edit Slide Aktif */}
@@ -1496,16 +1554,7 @@ Detail Dokumen:
                     </ul>
                   </div>
                   <div className="bg-white p-5 rounded-2xl border border-slate-200">
-                    <h2 className="font-extrabold mb-3">18 Jenis Dokumen Word</h2>
-                    <div className="flex flex-wrap gap-2">
-                      {WORD_TYPES.map((t) => (
-                        <button
-                          key={t}
-                          onClick={() => {
-                            setWordForm({ ...wordForm, docType: t });
-                            setMenu("word");
-                          }}
-                          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 hover:text-indigo-900"
+                          className="p-2.5 rounded-xl bg-slate-50 hover:bg-purple-50 text-xs font-bold text-slate-800 border border-slate-200"
                         >
                           {t}
                         </button>
@@ -1515,20 +1564,31 @@ Detail Dokumen:
                 </div>
               )}
 
-              {/* 6. PENGATURAN API KEY (MODEL GEMINI TERBARU) */}
+              {/* 6. PENGATURAN API KEY (MODEL GEMINI TERBARU + POLLINATIONS) */}
               {menu === "settings" && (
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 max-w-xl space-y-4">
-                  <h2 className="font-extrabold text-base">Pengaturan Google Gemini API Key</h2>
-                  <div className="p-3 rounded-xl bg-slate-900 text-slate-200 text-xs">
-                    Status API Key: <strong>{apiKey ? "Tersimpan & Tersembunyi (AIza••••••••••••)" : "Belum Diatur"}</strong>
+                  <h2 className="font-extrabold text-base">Pengaturan API Key Kombinasi (Gemini + Pollinations)</h2>
+                  <div className="p-3 rounded-xl bg-slate-900 text-slate-200 text-xs space-y-1">
+                    <div>Gemini API Key: <strong>{apiKey ? "Tersimpan & Tersembunyi" : "Belum Diatur"}</strong></div>
+                    <div>Pollinations API Key: <strong>{pollinationsKey ? "Tersimpan & Tersembunyi (Mode Kombinasi Aktif)" : "Opsional / Gratis"}</strong></div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Masukkan API Key Google AI Studio</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Masukkan API Key Google AI Studio (Gemini)</label>
                     <input
                       type="password"
                       value={keyInput}
                       onChange={(e) => setKeyInput(e.target.value)}
                       placeholder="Tempel Gemini API Key baru di sini..."
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Masukkan Pollinations API Key (Kombinasi Gambar Slide)</label>
+                    <input
+                      type="password"
+                      value={pollinationsInput}
+                      onChange={(e) => setPollinationsInput(e.target.value)}
+                      placeholder="Opsional: Tempel Pollinations API Key..."
                       className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono"
                     />
                   </div>
@@ -1546,27 +1606,26 @@ Detail Dokumen:
                         <option key={m.id} value={m.id}>{m.label}</option>
                       ))}
                     </select>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Mendukung model generasi terbaru (Gemini 3 Flash/Pro & Gemini 2.5 Flash) yang kompatibel dengan API Key Google AI Studio aktif.
-                    </p>
                   </div>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button onClick={saveApiKey} className="bg-purple-700 hover:bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                      Simpan API Key
+                      Simpan Kombinasi Key
                     </button>
                     <button onClick={testApiKey} disabled={loading} className="bg-[#0F172A] hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                      Tes Koneksi API
+                      Tes Koneksi Gemini
                     </button>
                     <button
                       onClick={() => {
                         localStorage.removeItem(STORAGE_KEYS.API_KEY);
+                        localStorage.removeItem(STORAGE_KEYS.POLLINATIONS_KEY);
                         setApiKey("");
+                        setPollinationsKey("");
                         setApiStatus("Dihapus");
-                        notify("API Key telah dihapus.", "info");
+                        notify("API Key Gemini & Pollinations telah dihapus.", "info");
                       }}
                       className="border border-rose-300 text-rose-600 px-4 py-2 rounded-xl text-xs font-bold hover:bg-rose-50"
                     >
-                      Hapus Key
+                      Hapus Semua Key
                     </button>
                   </div>
                 </div>
