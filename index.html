@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RIVORA SMART OFFICE — Smart Office AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <!-- PENTING: versi dipin ke Babel 7. Tanpa nomor versi akan memuat Babel 8 dan halaman menjadi putih -->
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.21/babel.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
-  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -29,7 +30,18 @@
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased">
-  <div id="root"></div>
+  <div id="root"><p id="boot" style="padding:24px;font-family:system-ui">Memuat Rivora Smart Office...</p></div>
+  <script>
+    // Jika aplikasi gagal dimuat, tampilkan penyebabnya, bukan layar putih
+    function bootFail(msg) {
+      var el = document.getElementById("boot");
+      if (el) el.textContent = "Aplikasi gagal dimuat: " + msg + ". Periksa koneksi internet lalu muat ulang halaman.";
+    }
+    window.addEventListener("error", function (e) {
+      bootFail(e.message || ("file tidak terunduh: " + (e.target && (e.target.src || e.target.href))));
+    }, true);
+    setTimeout(function () { bootFail("waktu muat habis"); }, 20000);
+  </script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo } = React;
@@ -42,6 +54,11 @@
       DOCS: "rivora_documents_v2",
       ADMIN_AUTH: "rivora_admin_auth_v2",
       LOGS: "rivora_activity_logs_v2",
+      PROVIDER: "rivora_ai_provider_v1",
+      OPENAI_KEY: "rivora_openai_api_key_v1",
+      OPENAI_MODEL: "rivora_openai_model_v1",
+      IMAGE_MODEL: "rivora_image_model_v1",
+      IMAGE_STYLE: "rivora_image_style_v1",
     };
 
     const PPT_TEMPLATES = [
@@ -67,10 +84,31 @@
     ];
 
     const GEMINI_MODELS = [
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Terbaru & Cepat)" },
-      { id: "gemini-3-pro-preview", label: "Gemini 3 Pro Preview (Analisis Mendalam)" },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Stabil)" },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Rekomendasi)" },
+      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash" },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Hemat)" },
+      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview (Analisis Mendalam)" },
     ];
+
+    const OPENAI_MODELS = [
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (Rekomendasi, lebih hemat)" },
+      { id: "gpt-6-luna", label: "GPT-6 Luna (Paling ringan)" },
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (Lebih canggih)" },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (Analisis Mendalam)" },
+    ];
+
+    const IMAGE_MODELS = [
+      { id: "black-forest-labs/flux.1-schnell", label: "FLUX.1 Schnell (cepat)" },
+      { id: "tongyi-mai/z-image-turbo", label: "Z-Image Turbo" },
+      { id: "black-forest-labs/flux.2-pro", label: "FLUX.2 Pro (kualitas tinggi, lebih mahal)" },
+    ];
+
+    const IMAGE_STYLES = {
+      "Foto Realistis": "realistic professional photograph, natural lighting, sharp focus",
+      "Ilustrasi Modern": "modern flat editorial illustration, clean shapes",
+      "Render 3D": "soft 3D render, studio lighting",
+      "Infografis Sederhana": "minimal infographic style icons and shapes",
+    };
 
     const NAV_ITEMS = [
       { id: "dashboard", label: "Dashboard" },
@@ -92,29 +130,37 @@
       }
     }
 
-    async function callGemini(apiKey, model, prompt, systemInstruction = "") {
-      if (!apiKey || !apiKey.trim()) {
-        throw new Error("API Key belum diatur. Silakan buka menu Pengaturan API Key terlebih dahulu.");
-      }
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-      const body = {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.65 },
-      };
-      if (systemInstruction) {
-        body.systemInstruction = { parts: [{ text: systemInstruction }] };
-      }
+    async function readApiResponse(res, name) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(`${name}: ${data?.error?.message || `HTTP ${res.status}`}`);
+      return data;
+    }
 
-      const res = await fetch(url, {
+    async function callGemini(apiKey, model, prompt, systemInstruction = "", json = false) {
+      const body = { contents: [{ parts: [{ text: prompt }] }] };
+      if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+      if (json) body.generationConfig = { responseMimeType: "application/json" };
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error?.message || `HTTP ${res.status}: Gagal menghubungi Gemini API.`);
-      }
-      return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const data = await readApiResponse(res, "Gemini");
+      return (data?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+    }
+
+    async function callOpenAI(apiKey, model, prompt, systemInstruction = "", json = false) {
+      const messages = [{ role: "user", content: prompt }];
+      if (systemInstruction) messages.unshift({ role: "system", content: systemInstruction });
+      const body = { model, messages };
+      if (json) body.response_format = { type: "json_object" };
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(body),
+      });
+      const data = await readApiResponse(res, "OpenAI");
+      return data?.choices?.[0]?.message?.content || "";
     }
 
     // Ekstrak JSON dari respons AI secara aman & perbaiki string terpotong/newline mentah
@@ -150,6 +196,9 @@
     }
 
     function parseJsonLoose(text) {
+      try {
+        return JSON.parse(String(text || "").trim());
+      } catch (_) {}
       let cleaned = String(text || "")
         .replace(/```json|```/gi, "")
         .replace(/[“”]/g, '"')
@@ -190,38 +239,60 @@
       return JSON.parse(fixed);
     }
 
-    // Generate Gambar Slide via Pollinations (mendukung API Key kombinasi dengan Gemini)
-    async function generatePollinationsSlideImage(promptText, pollinationsKey, ratio = "16:9") {
-      const cleanPrompt = encodeURIComponent(
-        `${promptText}, modern presentation illustration, clean editorial visual, no text watermark`
-      );
-      const width = ratio === "4:3" ? 1024 : 1280;
-      const height = ratio === "4:3" ? 768 : 720;
-      const endpoints = [
-        pollinationsKey
-          ? `https://gen.pollinations.ai/image/${cleanPrompt}?width=${width}&height=${height}&model=flux&nologo=true&key=${encodeURIComponent(pollinationsKey)}`
-          : null,
-        `https://image.pollinations.ai/prompt/${cleanPrompt}?width=${width}&height=${height}&nologo=true${pollinationsKey ? `&key=${encodeURIComponent(pollinationsKey)}` : ""}`,
-      ].filter(Boolean);
+    const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      let lastErr = null;
-      for (const url of endpoints) {
-        try {
-          const headers = pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {};
-          const res = await fetch(url, { headers });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
-          return await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        } catch (err) {
-          lastErr = err;
-        }
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // Perkecil gambar agar file PPTX dan penyimpanan browser tidak membengkak
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("File gambar tidak bisa dibaca."));
+        img.src = src;
+      });
+    }
+
+    async function compressImage(dataUrl, maxSide = 1024) {
+      const img = await loadImage(dataUrl);
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.85);
+    }
+
+    async function generatePollinationsImage(promptText, key, model, style) {
+      const prompt = encodeURIComponent(
+        `${promptText.slice(0, 600)}, ${IMAGE_STYLES[style] || ""}, no text, no watermark`
+      );
+      const seed = Math.floor(Math.random() * 1000000);
+      const size = `width=1024&height=992&seed=${seed}`;
+      const url = key
+        ? `https://gen.pollinations.ai/image/${prompt}?model=${encodeURIComponent(model)}&${size}`
+        : `https://image.pollinations.ai/prompt/${prompt}?${size}&nologo=true`;
+      const res = await fetch(url, key ? { headers: { Authorization: `Bearer ${key}` } } : {}).catch(() => null);
+      const blob = res && res.ok ? await res.blob() : null;
+      if (!blob || !blob.type.startsWith("image/")) {
+        const status = res ? `HTTP ${res.status}` : "koneksi ditolak";
+        throw new Error(
+          key
+            ? `Pollinations gagal (${status}). Periksa API key dan saldo di enter.pollinations.ai.`
+            : `Pollinations gagal (${status}). Isi Pollinations API Key di menu Pengaturan API Key (buat di enter.pollinations.ai).`
+        );
       }
-      throw new Error(lastErr?.message || "Gagal memuat gambar dari Pollinations.");
+      return compressImage(await blobToDataUrl(blob));
     }
 
     function App() {
@@ -233,22 +304,48 @@
       const [pollinationsKey, setPollinationsKey] = useState(() => localStorage.getItem(STORAGE_KEYS.POLLINATIONS_KEY) || "");
       const [keyInput, setKeyInput] = useState("");
       const [pollinationsInput, setPollinationsInput] = useState("");
-      const [model, setModel] = useState(() => {
+      const [geminiModel, setGeminiModel] = useState(() => {
         const saved = localStorage.getItem(STORAGE_KEYS.MODEL);
-        return GEMINI_MODELS.some((m) => m.id === saved) ? saved : "gemini-3-flash-preview";
+        return GEMINI_MODELS.some((m) => m.id === saved) ? saved : GEMINI_MODELS[0].id;
       });
+      const [openaiModel, setOpenaiModel] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.OPENAI_MODEL);
+        return OPENAI_MODELS.some((m) => m.id === saved) ? saved : OPENAI_MODELS[0].id;
+      });
+      const [provider, setProvider] = useState(() => localStorage.getItem(STORAGE_KEYS.PROVIDER) === "openai" ? "openai" : "gemini");
+      const [openaiKey, setOpenaiKey] = useState(() => localStorage.getItem(STORAGE_KEYS.OPENAI_KEY) || "");
+      const [openaiInput, setOpenaiInput] = useState("");
+      const [imageModel, setImageModel] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.IMAGE_MODEL);
+        return IMAGE_MODELS.some((m) => m.id === saved) ? saved : IMAGE_MODELS[0].id;
+      });
+      const [imageStyle, setImageStyle] = useState(() => {
+        const saved = localStorage.getItem(STORAGE_KEYS.IMAGE_STYLE);
+        return IMAGE_STYLES[saved] ? saved : "Foto Realistis";
+      });
+      const [autoImages, setAutoImages] = useState(false);
+
+      const isOpenAI = provider === "openai";
+      const providerName = isOpenAI ? "OpenAI (ChatGPT)" : "Gemini";
+      const model = isOpenAI ? openaiModel : geminiModel;
       const [apiStatus, setApiStatus] = useState(() =>
-        localStorage.getItem(STORAGE_KEYS.API_KEY) ? "Tersimpan (Siap Diuji)" : "Belum Diatur"
+        (isOpenAI ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur"
       );
+
+      const callAI = async (prompt, system = "", json = false) => {
+        const key = (isOpenAI ? openaiKey : apiKey).trim();
+        if (!key) throw new Error(`API Key ${providerName} belum diatur. Buka menu Pengaturan API Key.`);
+        return (isOpenAI ? callOpenAI : callGemini)(key, model, prompt, system, json);
+      };
 
       const [loading, setLoading] = useState(false);
       const [regenSlideLoading, setRegenSlideLoading] = useState(false);
-      const [genImageLoading, setGenImageLoading] = useState(false);
+      const [genImageLoading, setGenImageLoading] = useState("");
       const [aiSectionLoadingIdx, setAiSectionLoadingIdx] = useState(null);
       const [statusMsg, setStatusMsg] = useState({ text: "", type: "info" });
 
       // State Riwayat & Log
-      const [docs, setDocs] = useState(() => loadJson(STORAGE_KEYS.DOCS, []));
+      const [docs, setDocs] = useState(() => [].concat(loadJson(STORAGE_KEYS.DOCS, []) || []));
       const [logs, setLogs] = useState(() => loadJson(STORAGE_KEYS.LOGS, []));
       const [search, setSearch] = useState("");
 
@@ -309,11 +406,22 @@
       const [isAdmin, setIsAdmin] = useState(() => sessionStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === "1");
 
       useEffect(() => {
-        localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs));
+        try {
+          localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs));
+        } catch {
+          try {
+            localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs, (k, v) => (k === "customImage" ? null : v)));
+            notify("Penyimpanan browser penuh: riwayat disimpan tanpa gambar.", "info");
+          } catch {
+            notify("Penyimpanan browser penuh: hapus sebagian riwayat dokumen.", "error");
+          }
+        }
       }, [docs]);
 
       useEffect(() => {
-        localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+        try {
+          localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+        } catch {}
       }, [logs]);
 
       const notify = (text, type = "info") => setStatusMsg({ text, type });
@@ -325,38 +433,32 @@
         ]);
       };
 
-      // Simpan & Tes API Key (Kombinasi Gemini + Pollinations)
+      // Simpan & Tes API Key (Gemini / OpenAI + Pollinations)
       const saveApiKey = () => {
-        const nextGemini = keyInput.trim() || apiKey;
-        const nextPolli = pollinationsInput.trim();
-        if (!nextGemini && !nextPolli) {
-          notify("Masukkan Gemini API Key atau Pollinations API Key terlebih dahulu.", "error");
-          return;
+        const gem = keyInput.trim();
+        const oai = openaiInput.trim();
+        const pol = pollinationsInput.trim();
+        if (gem) { localStorage.setItem(STORAGE_KEYS.API_KEY, gem); setApiKey(gem); setKeyInput(""); }
+        if (oai) { localStorage.setItem(STORAGE_KEYS.OPENAI_KEY, oai); setOpenaiKey(oai); setOpenaiInput(""); }
+        if (pol) { localStorage.setItem(STORAGE_KEYS.POLLINATIONS_KEY, pol); setPollinationsKey(pol); setPollinationsInput(""); }
+        const activeKey = isOpenAI ? oai || openaiKey : gem || apiKey;
+        setApiStatus(activeKey ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
+        if (gem || oai || pol) {
+          notify("API Key tersimpan di browser ini.", "success");
+          addLog("Menyimpan API Key");
+        } else {
+          notify("Tidak ada key baru untuk disimpan.", "info");
         }
-        if (keyInput.trim()) {
-          localStorage.setItem(STORAGE_KEYS.API_KEY, keyInput.trim());
-          setApiKey(keyInput.trim());
-          setKeyInput("");
-        }
-        if (nextPolli) {
-          localStorage.setItem(STORAGE_KEYS.POLLINATIONS_KEY, nextPolli);
-          setPollinationsKey(nextPolli);
-          setPollinationsInput("");
-        }
-        localStorage.setItem(STORAGE_KEYS.MODEL, model);
-        setApiStatus("Tersimpan (Disembunyikan)");
-        notify("Kombinasi API Key berhasil disimpan dengan aman.", "success");
-        addLog(`Menyimpan API Key (Gemini${nextPolli ? " + Pollinations" : ""}) & model ${model}`);
       };
 
       const testApiKey = async () => {
         setLoading(true);
         setApiStatus("Menguji koneksi...");
         try {
-          await callGemini(apiKey, model, "Balas hanya dengan kata: TERHUBUNG");
+          await callAI("Balas hanya dengan kata: TERHUBUNG");
           setApiStatus(`Terhubung (${model})`);
-          notify(`Koneksi berhasil! Model ${model} aktif dan siap digunakan.`, "success");
-          addLog(`Tes koneksi Gemini API berhasil (${model})`);
+          notify(`Koneksi berhasil! ${providerName} model ${model} siap digunakan.`, "success");
+          addLog(`Tes koneksi ${providerName} berhasil (${model})`);
         } catch (err) {
           setApiStatus("Gagal Terhubung");
           notify(err.message, "error");
@@ -367,12 +469,48 @@
       };
 
       // =========================================================================
+      // GAMBAR SLIDE (POLLINATIONS)
+      // =========================================================================
+      const updateSlide = (id, patch) =>
+        setSlides((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+
+      const defaultImagePrompt = (s) =>
+        s.imagePrompt || s.visualRecommendation || `${s.title}. ${pptForm.topic}`;
+
+      const makeSlideImages = async (targets) => {
+        if (!targets.length) return notify("Semua slide sudah memiliki gambar.", "info");
+        let done = 0;
+        try {
+          for (const s of targets) {
+            setGenImageLoading(`Membuat gambar ${done + 1} dari ${targets.length}...`);
+            const image = await generatePollinationsImage(defaultImagePrompt(s), pollinationsKey.trim(), imageModel, imageStyle);
+            updateSlide(s.id, { customImage: image });
+            done++;
+          }
+          notify(`${done} gambar berhasil ditambahkan ke slide.`, "success");
+          addLog(`Generate ${done} gambar Pollinations`);
+        } catch (err) {
+          notify(`${err.message}${done ? ` (${done} gambar sudah berhasil dibuat)` : ""}`, "error");
+        } finally {
+          setGenImageLoading("");
+        }
+      };
+
+      // =========================================================================
       // GENERATOR POWERPOINT & REGENERASI 1 SLIDE AI
       // =========================================================================
+      const normalizeSlide = (s) => ({
+        ...s,
+        id: s.id || newId(),
+        points: Array.isArray(s.points) ? s.points.map(String) : [],
+      });
+
+      const SLIDE_FORMAT = '{"title":"...","subtitle":"...","points":["..."],"visualRecommendation":"...","imagePrompt":"deskripsi gambar dalam bahasa Inggris","speakerNotes":"..."}';
+
       const generatePpt = async (e) => {
         e.preventDefault();
         setLoading(true);
-        notify("Gemini AI sedang menyusun struktur presentasi...", "info");
+        notify(`${providerName} sedang menyusun struktur presentasi...`, "info");
         try {
           const sys = `Anda adalah Senior Presentation Architect. Susun struktur presentasi dalam format JSON valid tanpa markdown.
 Aturan:
@@ -382,7 +520,55 @@ Aturan:
 4. Jika menyertakan referensi, jangan mengarang DOI atau jurnal fiktif; beri tanda "[Perlu Verifikasi Sumber Asli]".`;
 
           const prompt = `Buat presentasi PowerPoint dalam JSON murni dengan format persis:
-{"slides":[{"title":"...","subtitle":"...","points":["..."],"visualRecommendation":"...","speakerNotes":"..."}]}
+{"slides":[${SLIDE_FORMAT}]}
+
+Detail Presentasi:
+- Judul: ${pptForm.title}
+- Topik: ${pptForm.topic}
+- Instruksi Tambahan: ${pptForm.description || "-"}
+- Tujuan: ${pptForm.purpose}
+- Audiens: ${pptForm.audience}
+- Bahasa: ${pptForm.language}
+- Kedalaman: ${pptForm.depth}
+- Penyusun: ${pptForm.author || "-"} (${pptForm.institution || "-"})`;
+
+          const parsed = parseJsonLoose(await callAI(prompt, sys, true));
+          if (!Array.isArray(parsed.slides) || !parsed.slides.length) {
+            throw new Error("AI tidak mengembalikan slide. Silakan coba lagi.");
+          }
+          const next = parsed.slides.map((s) => normalizeSlide({ ...s, id: newId() }));
+          setSlides(next);
+          setActiveSlideIdx(0);
+          notify(`${next.length} slide berhasil dibuat!`, "success");
+          addLog(`Generate PPT: ${pptForm.title}`);
+          if (autoImages) await makeSlideImages(next);
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const regenerateSingleSlide = async (idx) => {
+        const current = slides[idx];
+        if (!current) return;
+        setRegenSlideLoading(true);
+        try {
+          const prompt = `Buat ulang satu slide agar lebih tajam dan tidak mengulang slide lain.
+Presentasi: "${pptForm.title}" (${pptForm.topic}). Bahasa: ${pptForm.language}.
+Judul slide lain: ${slides.filter((_, i) => i !== idx).map((s) => s.title).join("; ")}
+Slide saat ini: ${JSON.stringify({ title: current.title, subtitle: current.subtitle, points: current.points })}
+Balas JSON murni dengan format: ${SLIDE_FORMAT}`;
+          const data = parseJsonLoose(await callAI(prompt, "Anda adalah pakar desain presentasi.", true));
+          if (!data.title || !Array.isArray(data.points)) throw new Error("Respons AI tidak lengkap, coba lagi.");
+          updateSlide(current.id, { ...data, id: current.id, points: data.points.map(String) });
+          notify(`Slide #${idx + 1} berhasil diperbarui!`, "success");
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setRegenSlideLoading(false);
+        }
+      };
 
       // Ekspor File Asli .PPTX
       const exportPptx = async () => {
@@ -392,6 +578,10 @@ Aturan:
         pptx.layout = pptForm.ratio === "4:3" ? "LAYOUT_4x3" : "LAYOUT_16x9";
         pptx.author = pptForm.author || "Rivora Smart Office";
         pptx.title = pptForm.title || "Presentasi";
+
+        const sizes = await Promise.all(
+          slides.map((s) => (s.customImage ? loadImage(s.customImage).catch(() => null) : null))
+        );
 
         slides.forEach((s, idx) => {
           const slide = pptx.addSlide();
@@ -420,12 +610,11 @@ Aturan:
             x: 0.6, y: 1.65, w: hasImg ? "52%" : "88%", h: 3.3, valign: "top", fontFace: "Calibri",
           });
 
-          if (hasImg) {
-            slide.addImage({
-              data: s.customImage,
-              x: 6.1, y: 1.65, w: 3.3, h: 3.2,
-              sizing: { type: "contain", w: 3.3, h: 3.2 },
-            });
+          if (hasImg && sizes[idx]) {
+            const ratio = sizes[idx].width / sizes[idx].height;
+            const w = Math.min(3.3, 3.2 * ratio);
+            const h = w / ratio;
+            slide.addImage({ data: s.customImage, x: 6.1 + (3.3 - w) / 2, y: 1.65 + (3.2 - h) / 2, w, h });
           }
 
           if (s.speakerNotes) slide.addNotes(s.speakerNotes);
@@ -454,7 +643,7 @@ Aturan:
       const generateWord = async (e) => {
         e.preventDefault();
         setLoading(true);
-        notify("Gemini AI sedang menyusun dokumen Word...", "info");
+        notify(`${providerName} sedang menyusun dokumen Word...`, "info");
         try {
           const sys = `Anda adalah Senior Academic Writer & Editor Profesional Indonesia. Susun dokumen "${wordForm.docType}" dalam JSON valid tanpa markdown.
 Aturan:
@@ -473,7 +662,7 @@ Detail Dokumen:
 - Instruksi Khusus: ${wordForm.instructions || "-"}
 - Penyusun: ${wordForm.author || "-"} (${wordForm.institution || "-"}, ${wordForm.year})`;
 
-          const raw = await callGemini(apiKey, model, prompt, sys);
+          const raw = await callAI(prompt, sys, true);
           const parsed = parseJsonLoose(raw);
           setWordPreface(parsed.preface || "");
           setWordSections(Array.isArray(parsed.sections) ? parsed.sections : []);
@@ -506,7 +695,7 @@ Detail Dokumen:
         try {
           const sys = "Anda adalah Editor Bahasa Indonesia Akademik Senior. Langsung berikan hasil teks yang telah disunting tanpa kalimat pembuka atau penutup.";
           const prompt = `${modeInstructions[mode]}\n\nTeks:\n${originalText}`;
-          const result = await callGemini(apiKey, model, prompt, sys);
+          const result = await callAI(prompt, sys);
 
           setWordSections((prev) => {
             const next = [...prev];
@@ -1007,7 +1196,11 @@ Detail Dokumen:
                       <input placeholder="Nama penyusun" value={pptForm.author} onChange={(e) => setPptForm({ ...pptForm, author: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                       <input placeholder="Institusi" value={pptForm.institution} onChange={(e) => setPptForm({ ...pptForm, institution: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                     </div>
-                    <button disabled={loading} className="w-full bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white py-2.5 rounded-xl font-bold text-sm shadow">
+                    <label className="flex items-start gap-2 text-xs font-semibold text-slate-700">
+                      <input type="checkbox" checked={autoImages} onChange={(e) => setAutoImages(e.target.checked)} className="mt-0.5" />
+                      <span>Buat gambar/foto otomatis untuk semua slide (Pollinations AI)</span>
+                    </label>
+                    <button disabled={loading || Boolean(genImageLoading)} className="w-full bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white py-2.5 rounded-xl font-bold text-sm shadow">
                       {loading ? "Menyusun Slide..." : "Generate Slide AI"}
                     </button>
                   </form>
@@ -1021,7 +1214,7 @@ Detail Dokumen:
                           onClick={() => {
                             setSlides((prev) => [
                               ...prev,
-                              { title: "Slide Baru", subtitle: "Subjudul", points: ["Poin pertama", "Poin kedua"], speakerNotes: "" },
+                              { id: newId(), title: "Slide Baru", subtitle: "Subjudul", points: ["Poin pertama", "Poin kedua"], speakerNotes: "" },
                             ]);
                             setActiveSlideIdx(slides.length);
                           }}
@@ -1104,22 +1297,37 @@ Detail Dokumen:
                               </ul>
                               {slides[activeSlideIdx].customImage && (
                                 <div className="md:col-span-5 rounded-xl overflow-hidden border border-white/20 bg-black/10">
-                                  <img src={slides[activeSlideIdx].customImage} alt="Ilustrasi Slide Pollinations" className="w-full h-48 object-cover" />
+                                  <img src={slides[activeSlideIdx].customImage} alt="Ilustrasi Slide Pollinations" className="w-full h-48 object-contain" />
                                 </div>
                               )}
                             </div>
                           </div>
 
-                          {/* Tombol Generate Gambar Pollinations + Upload Manual */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 no-print">
+                          {/* Gambar / Foto Slide: Pollinations AI atau unggah manual */}
+                          <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 no-print">
+                            <div className="text-xs font-extrabold text-slate-700">Gambar / Foto Slide (Pollinations AI)</div>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              <select aria-label="Gaya gambar" value={imageStyle} onChange={(e) => { setImageStyle(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_STYLE, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                                {Object.keys(IMAGE_STYLES).map((s) => <option key={s}>{s}</option>)}
+                              </select>
+                              <select aria-label="Model gambar" value={imageModel} onChange={(e) => { setImageModel(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_MODEL, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                                {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                              </select>
+                            </div>
+                            <textarea
+                              rows="2"
+                              aria-label="Deskripsi gambar"
+                              placeholder="Deskripsi gambar yang diinginkan..."
+                              value={slides[activeSlideIdx].imagePrompt ?? slides[activeSlideIdx].visualRecommendation ?? ""}
+                              onChange={(e) => updateSlide(slides[activeSlideIdx].id, { imagePrompt: e.target.value })}
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                            />
                             <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={genImageLoading}
-                                onClick={() => handleGenerateSlideImagePollinations(activeSlideIdx)}
-                                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white text-xs font-bold disabled:opacity-50"
-                              >
-                                {genImageLoading ? "⏳ Membuat Gambar Pollinations..." : "🎨 Generate Gambar Slide (Pollinations)"}
+                              <button type="button" disabled={Boolean(genImageLoading)} onClick={() => makeSlideImages([slides[activeSlideIdx]])} className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-700 to-purple-700 text-white text-xs font-bold disabled:opacity-50">
+                                {genImageLoading || "Generate Gambar Slide Ini"}
+                              </button>
+                              <button type="button" disabled={Boolean(genImageLoading)} onClick={() => makeSlideImages(slides.filter((s) => !s.customImage))} className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-indigo-800 text-xs font-bold disabled:opacity-50">
+                                Gambar untuk Semua Slide
                               </button>
                               <label className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold cursor-pointer hover:bg-slate-100">
                                 Upload Gambar
@@ -1127,33 +1335,25 @@ Detail Dokumen:
                                   type="file"
                                   accept="image/*"
                                   className="hidden"
-                                  onChange={(e) => {
+                                  onChange={async (e) => {
                                     const file = e.target.files?.[0];
+                                    e.target.value = "";
                                     if (!file) return;
-                                    const reader = new FileReader();
-                                    reader.onload = (ev) => {
-                                      const next = [...slides];
-                                      next[activeSlideIdx] = { ...next[activeSlideIdx], customImage: ev.target?.result };
-                                      setSlides(next);
-                                    };
-                                    reader.readAsDataURL(file);
+                                    const id = slides[activeSlideIdx].id;
+                                    try {
+                                      updateSlide(id, { customImage: await compressImage(await blobToDataUrl(file)) });
+                                    } catch (err) {
+                                      notify(err.message, "error");
+                                    }
                                   }}
                                 />
                               </label>
+                              {slides[activeSlideIdx].customImage && (
+                                <button type="button" onClick={() => updateSlide(slides[activeSlideIdx].id, { customImage: null })} className="text-xs font-bold text-rose-600 hover:underline">
+                                  Hapus Gambar
+                                </button>
+                              )}
                             </div>
-                            {slides[activeSlideIdx].customImage && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const next = [...slides];
-                                  next[activeSlideIdx] = { ...next[activeSlideIdx], customImage: null };
-                                  setSlides(next);
-                                }}
-                                className="text-xs font-bold text-rose-600 hover:underline"
-                              >
-                                Hapus Gambar
-                              </button>
-                            )}
                           </div>
 
                           {/* Input Edit Slide Aktif */}
@@ -1502,7 +1702,7 @@ Detail Dokumen:
                             onClick={() => {
                               if (d.type === "PPTX" && d.payload) {
                                 setPptForm(d.payload.pptForm);
-                                setSlides(d.payload.slides);
+                                setSlides((d.payload.slides || []).map(normalizeSlide));
                                 setActiveSlideIdx(0);
                                 setMenu("ppt");
                               } else if (d.type === "DOCX" && d.payload) {
@@ -1554,6 +1754,16 @@ Detail Dokumen:
                     </ul>
                   </div>
                   <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                    <h2 className="font-extrabold mb-3">18 Jenis Dokumen Word</h2>
+                    <div className="grid grid-cols-2 gap-2">
+                      {WORD_TYPES.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            setWordForm({ ...wordForm, docType: t });
+                            setMenu("word");
+                          }}
                           className="p-2.5 rounded-xl bg-slate-50 hover:bg-purple-50 text-xs font-bold text-slate-800 border border-slate-200"
                         >
                           {t}
@@ -1567,61 +1777,75 @@ Detail Dokumen:
               {/* 6. PENGATURAN API KEY (MODEL GEMINI TERBARU + POLLINATIONS) */}
               {menu === "settings" && (
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 max-w-xl space-y-4">
-                  <h2 className="font-extrabold text-base">Pengaturan API Key Kombinasi (Gemini + Pollinations)</h2>
+                  <h2 className="font-extrabold text-base">Pengaturan API Key</h2>
                   <div className="p-3 rounded-xl bg-slate-900 text-slate-200 text-xs space-y-1">
-                    <div>Gemini API Key: <strong>{apiKey ? "Tersimpan & Tersembunyi" : "Belum Diatur"}</strong></div>
-                    <div>Pollinations API Key: <strong>{pollinationsKey ? "Tersimpan & Tersembunyi (Mode Kombinasi Aktif)" : "Opsional / Gratis"}</strong></div>
+                    <div>Gemini API Key: <strong>{apiKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
+                    <div>OpenAI API Key: <strong>{openaiKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
+                    <div>Pollinations API Key: <strong>{pollinationsKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Masukkan API Key Google AI Studio (Gemini)</label>
-                    <input
-                      type="password"
-                      value={keyInput}
-                      onChange={(e) => setKeyInput(e.target.value)}
-                      placeholder="Tempel Gemini API Key baru di sini..."
-                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Masukkan Pollinations API Key (Kombinasi Gambar Slide)</label>
-                    <input
-                      type="password"
-                      value={pollinationsInput}
-                      onChange={(e) => setPollinationsInput(e.target.value)}
-                      placeholder="Opsional: Tempel Pollinations API Key..."
-                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Pilih Model Google Gemini Terbaru</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Pilihan Generate AI (teks PPT & Word)</label>
                     <select
-                      value={model}
+                      value={provider}
                       onChange={(e) => {
-                        setModel(e.target.value);
-                        localStorage.setItem(STORAGE_KEYS.MODEL, e.target.value);
+                        const p = e.target.value;
+                        setProvider(p);
+                        localStorage.setItem(STORAGE_KEYS.PROVIDER, p);
+                        setApiStatus((p === "openai" ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
                       }}
                       className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold"
                     >
-                      {GEMINI_MODELS.map((m) => (
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openai">OpenAI (ChatGPT)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Model {providerName}</label>
+                    <select
+                      value={model}
+                      onChange={(e) => {
+                        if (isOpenAI) {
+                          setOpenaiModel(e.target.value);
+                          localStorage.setItem(STORAGE_KEYS.OPENAI_MODEL, e.target.value);
+                        } else {
+                          setGeminiModel(e.target.value);
+                          localStorage.setItem(STORAGE_KEYS.MODEL, e.target.value);
+                        }
+                        setApiStatus((isOpenAI ? openaiKey : apiKey) ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
+                      }}
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold"
+                    >
+                      {(isOpenAI ? OPENAI_MODELS : GEMINI_MODELS).map((m) => (
                         <option key={m.id} value={m.id}>{m.label}</option>
                       ))}
                     </select>
                   </div>
+                  {[
+                    ["Gemini API Key (aistudio.google.com)", keyInput, setKeyInput, "Tempel Gemini API Key..."],
+                    ["OpenAI API Key (platform.openai.com)", openaiInput, setOpenaiInput, "Tempel OpenAI API Key (sk-...)"],
+                    ["Pollinations API Key (enter.pollinations.ai), untuk gambar slide", pollinationsInput, setPollinationsInput, "Tempel Pollinations API Key..."],
+                  ].map(([label, value, setter, placeholder]) => (
+                    <div key={label}>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">{label}</label>
+                      <input type="password" autoComplete="off" value={value} onChange={(e) => setter(e.target.value)} placeholder={placeholder} className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono" />
+                    </div>
+                  ))}
+                  <p className="text-xs text-slate-500">Key hanya disimpan di browser ini. Langganan ChatGPT Plus tidak termasuk saldo API OpenAI; API ditagih terpisah.</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button onClick={saveApiKey} className="bg-purple-700 hover:bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                      Simpan Kombinasi Key
+                      Simpan Key
                     </button>
-                    <button onClick={testApiKey} disabled={loading} className="bg-[#0F172A] hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                      Tes Koneksi Gemini
+                    <button onClick={testApiKey} disabled={loading} className="bg-[#0F172A] hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50">
+                      Tes Koneksi {providerName}
                     </button>
                     <button
                       onClick={() => {
-                        localStorage.removeItem(STORAGE_KEYS.API_KEY);
-                        localStorage.removeItem(STORAGE_KEYS.POLLINATIONS_KEY);
+                        [STORAGE_KEYS.API_KEY, STORAGE_KEYS.OPENAI_KEY, STORAGE_KEYS.POLLINATIONS_KEY].forEach((k) => localStorage.removeItem(k));
                         setApiKey("");
+                        setOpenaiKey("");
                         setPollinationsKey("");
                         setApiStatus("Dihapus");
-                        notify("API Key Gemini & Pollinations telah dihapus.", "info");
+                        notify("Semua API Key telah dihapus.", "info");
                       }}
                       className="border border-rose-300 text-rose-600 px-4 py-2 rounded-xl text-xs font-bold hover:bg-rose-50"
                     >
@@ -1635,7 +1859,7 @@ Detail Dokumen:
               {menu === "guide" && (
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-3 text-sm leading-relaxed">
                   <h2 className="font-extrabold text-base">Panduan Penggunaan RIVORA SMART OFFICE</h2>
-                  <p>1. Buka menu <strong>Pengaturan API Key</strong>, masukkan API Key dari Google AI Studio, pilih model <strong>Gemini 3 Flash Preview</strong>, lalu klik <strong>Tes Koneksi API</strong>.</p>
+                  <p>1. Buka menu <strong>Pengaturan API Key</strong>, pilih <strong>Google Gemini</strong> atau <strong>OpenAI (ChatGPT)</strong>, masukkan API Key-nya, klik <strong>Simpan Key</strong>, lalu <strong>Tes Koneksi</strong>. Untuk gambar slide, isi juga Pollinations API Key.</p>
                   <p>2. Di <strong>Generator PowerPoint</strong>, Anda dapat membuat seluruh presentasi sekaligus maupun menekan tombol <strong>Buat Ulang Slide (AI)</strong> untuk memperbarui satu slide tertentu.</p>
                   <p>3. Di <strong>Generator Word</strong>, atur ukuran kertas, margin (cm), dan spasi baris sebelum mengunduh <strong>.DOCX</strong>, serta gunakan tombol <strong>Parafrase AI</strong> pada tiap BAB untuk menyempurnakan gaya bahasa.</p>
                 </div>
