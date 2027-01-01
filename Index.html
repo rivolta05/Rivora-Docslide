@@ -9,6 +9,7 @@
   <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
   <!-- PENTING: versi dipin ke Babel 7. Tanpa nomor versi akan memuat Babel 8 dan halaman menjadi putih -->
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.21/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
   <style>
@@ -59,6 +60,10 @@
       OPENAI_MODEL: "rivora_openai_model_v1",
       IMAGE_MODEL: "rivora_image_model_v1",
       IMAGE_STYLE: "rivora_image_style_v1",
+      IMAGE_PROVIDER: "rivora_image_provider_v1",
+      CF: "rivora_cloudflare_v1",
+      APP_LOGO: "rivora_app_logo_v1",
+      KOP: "rivora_kop_surat_v1",
     };
 
     const PPT_TEMPLATES = [
@@ -260,17 +265,19 @@
       });
     }
 
-    async function compressImage(dataUrl, maxSide = 1024) {
+    async function compressImage(dataUrl, maxSide = 1024, type = "image/jpeg") {
       const img = await loadImage(dataUrl);
       const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
       const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (type === "image/jpeg") {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", 0.85);
+      return canvas.toDataURL(type, 0.85);
     }
 
     async function generatePollinationsImage(promptText, key, model, style) {
@@ -293,6 +300,319 @@
         );
       }
       return compressImage(await blobToDataUrl(blob));
+    }
+
+    // ---------- Cloudflare Workers AI (lewat Worker, karena API Cloudflare menolak panggilan langsung dari browser) ----------
+    const CF_MODELS = [
+      { id: "@cf/black-forest-labs/flux-1-schnell", label: "FLUX.1 Schnell" },
+      { id: "@cf/bytedance/stable-diffusion-xl-lightning", label: "SDXL Lightning" },
+      { id: "@cf/stabilityai/stable-diffusion-xl-base-1.0", label: "Stable Diffusion XL" },
+    ];
+
+    async function generateCloudflareImage(promptText, cf, style) {
+      if (!cf.account || !cf.token || !cf.proxy) {
+        throw new Error("Cloudflare belum lengkap: isi Account ID, API Token, dan URL Worker di menu Pengaturan API Key.");
+      }
+      const res = await fetch(cf.proxy, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cf.token}` },
+        body: JSON.stringify({ accountId: cf.account, model: cf.model, prompt: `${promptText.slice(0, 1500)}, ${IMAGE_STYLES[style] || ""}, no text, no watermark` }),
+      }).catch(() => {
+        throw new Error("Worker Cloudflare tidak bisa dihubungi. Periksa URL Worker.");
+      });
+      const type = res.headers.get("Content-Type") || "";
+      if (res.ok && type.startsWith("image/")) return compressImage(await blobToDataUrl(await res.blob()));
+      const data = await res.json().catch(() => null);
+      const b64 = data?.result?.image;
+      if (!res.ok || !b64) throw new Error(`Cloudflare: ${data?.errors?.[0]?.message || `HTTP ${res.status}`}`);
+      return compressImage(`data:image/jpeg;base64,${b64}`);
+    }
+
+    // ---------- Logo (SVG dari AI teks) ----------
+    async function svgToPng(text) {
+      const match = String(text).match(/<svg[\s\S]*<\/svg>/i);
+      if (!match) throw new Error("AI tidak mengembalikan gambar logo, coba lagi.");
+      const doc = new DOMParser().parseFromString(match[0], "image/svg+xml");
+      const svg = doc.documentElement;
+      if (doc.getElementsByTagName("parsererror").length) throw new Error("Logo dari AI rusak, coba lagi.");
+      svg.setAttribute("width", "512");
+      svg.setAttribute("height", "512");
+      const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+      return compressImage(url, 512, "image/png");
+    }
+
+    // ---------- Bagan kerangka teori / konsep ----------
+    function drawDiagram(levels, horizontal) {
+      const boxW = 300, boxH = 110, gapMain = 90, gapCross = 30, pad = 30;
+      const most = Math.max(...levels.map((l) => l.length));
+      const main = levels.length * (horizontal ? boxW : boxH) + (levels.length - 1) * gapMain + pad * 2;
+      const cross = most * (horizontal ? boxH : boxW) + (most - 1) * gapCross + pad * 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = horizontal ? main : cross;
+      canvas.height = horizontal ? cross : main;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#111827";
+      ctx.fillStyle = "#111827";
+      ctx.lineWidth = 2.5;
+      const pos = levels.map((level, i) => {
+        const size = horizontal ? boxH : boxW;
+        const start = (cross - (level.length * size + (level.length - 1) * gapCross)) / 2;
+        return level.map((label, j) => {
+          const a = pad + i * ((horizontal ? boxW : boxH) + gapMain);
+          const b = start + j * (size + gapCross);
+          return { label, x: horizontal ? a : b, y: horizontal ? b : a };
+        });
+      });
+      const line = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+      pos.slice(1).forEach((level, i) => {
+        const prev = pos[i];
+        const out = prev.map((n) => (horizontal ? [n.x + boxW, n.y + boxH / 2] : [n.x + boxW / 2, n.y + boxH]));
+        const inn = level.map((n) => (horizontal ? [n.x, n.y + boxH / 2] : [n.x + boxW / 2, n.y]));
+        const mid = (horizontal ? out[0][0] : out[0][1]) + gapMain / 2;
+        const across = [...out, ...inn].map((p) => (horizontal ? p[1] : p[0]));
+        out.forEach(([x, y]) => (horizontal ? line(x, y, mid, y) : line(x, y, x, mid)));
+        if (horizontal) line(mid, Math.min(...across), mid, Math.max(...across));
+        else line(Math.min(...across), mid, Math.max(...across), mid);
+        inn.forEach(([x, y]) => {
+          if (horizontal) line(mid, y, x, y); else line(x, mid, x, y);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          if (horizontal) { ctx.lineTo(x - 12, y - 7); ctx.lineTo(x - 12, y + 7); }
+          else { ctx.lineTo(x - 7, y - 12); ctx.lineTo(x + 7, y - 12); }
+          ctx.fill();
+        });
+      });
+      ctx.font = "20px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      pos.flat().forEach((n) => {
+        ctx.strokeRect(n.x, n.y, boxW, boxH);
+        const lines = [""];
+        String(n.label).split(/\s+/).forEach((word) => {
+          const last = lines.length - 1;
+          const next = lines[last] ? `${lines[last]} ${word}` : word;
+          if (ctx.measureText(next).width > boxW - 24 && lines[last]) lines.push(word);
+          else lines[last] = next;
+        });
+        lines.slice(0, 4).forEach((text, k, all) =>
+          ctx.fillText(text, n.x + boxW / 2, n.y + boxH / 2 + (k - (all.length - 1) / 2) * 24, boxW - 16)
+        );
+      });
+      return { src: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height };
+    }
+
+    async function aiDiagram(callAI, kind, context) {
+      const prompt = `Susun ${kind === "teori" ? "Kerangka Teori (berjenjang dari grand theory ke variabel)" : "Kerangka Konsep (alur dari variabel independen ke dependen)"} untuk bahasan berikut.
+${context}
+Balas JSON murni: {"caption":"judul bagan","levels":[["kotak"],["kotak","kotak"],["kotak"]]}
+Maksimal 5 tingkat, 4 kotak per tingkat, 8 kata per kotak. Jangan mengarang nama ahli atau tahun.`;
+      const data = parseJsonLoose(await callAI(prompt, "Anda ahli metodologi penelitian.", true));
+      const levels = (data.levels || []).filter((l) => Array.isArray(l) && l.length).slice(0, 5).map((l) => l.slice(0, 4));
+      if (!levels.length) throw new Error("AI tidak mengembalikan bagan, coba lagi.");
+      return { ...drawDiagram(levels, kind === "konsep"), caption: data.caption || `Kerangka ${kind}` };
+    }
+
+    async function aiTable(callAI, context) {
+      const prompt = `Buat satu tabel ringkas yang relevan untuk bahasan berikut.
+${context}
+Balas JSON murni: {"caption":"judul tabel","headers":["..."],"rows":[["..."]]}
+Maksimal 5 kolom dan 8 baris. Jangan mengarang data statistik; bila butuh angka tulis "[isi data]".`;
+      const data = parseJsonLoose(await callAI(prompt, "Anda penyusun tabel dokumen.", true));
+      if (!Array.isArray(data.headers) || !data.headers.length || !Array.isArray(data.rows)) throw new Error("AI tidak mengembalikan tabel, coba lagi.");
+      return {
+        caption: data.caption || "Tabel",
+        headers: data.headers.map(String),
+        rows: data.rows.map((r) => data.headers.map((_, i) => String([].concat(r)[i] ?? ""))),
+      };
+    }
+
+    // ---------- Template milik pengguna: isi diganti, desain asli dipertahankan ----------
+    const parseXml = (text) => new DOMParser().parseFromString(text, "application/xml");
+
+    // Potongan teks = run berurutan dalam satu paragraf, dipisah oleh tab / ganti baris
+    function xmlSegments(doc, ns) {
+      const segments = [];
+      Array.from(doc.getElementsByTagName(`${ns}:p`)).forEach((p) => {
+        const style = p.getElementsByTagName("w:pStyle")[0]?.getAttribute("w:val") || "";
+        if (/^(toc|daftarisi)/i.test(style) || p.getElementsByTagName("w:instrText").length) return;
+        let current = [];
+        const flush = () => {
+          if (current.map((n) => n.textContent).join("").match(/\p{L}/u)) segments.push(current);
+          current = [];
+        };
+        Array.from(p.getElementsByTagName("*")).forEach((el) => {
+          let owner = el.parentNode;
+          while (owner && owner.nodeName !== `${ns}:p`) owner = owner.parentNode;
+          if (owner !== p) return;
+          if (el.nodeName === `${ns}:t` && el.parentNode.nodeName !== "a:fld") current.push(el);
+          else if (el.nodeName === `${ns}:br` || (el.nodeName === "w:tab" && el.parentNode.nodeName === "w:r")) flush();
+        });
+        flush();
+      });
+      return segments;
+    }
+
+    async function templateParts(zip, kind) {
+      if (kind === "docx") return [{ path: "word/document.xml", label: "Isi dokumen" }];
+      const read = async (path) => parseXml(await zip.file(path).async("string"));
+      const relMap = async (path) => {
+        if (!zip.file(path)) return [];
+        return Array.from((await read(path)).getElementsByTagName("Relationship")).map((r) => ({
+          id: r.getAttribute("Id"),
+          type: r.getAttribute("Type"),
+          target: r.getAttribute("Target").replace(/^(\.\.\/|\/ppt\/)/, ""),
+        }));
+      };
+      const rels = await relMap("ppt/_rels/presentation.xml.rels");
+      const ids = Array.from((await read("ppt/presentation.xml")).getElementsByTagName("p:sldId")).map((n) => n.getAttribute("r:id"));
+      const parts = [];
+      for (let i = 0; i < ids.length; i++) {
+        const target = rels.find((r) => r.id === ids[i])?.target;
+        if (!target) continue;
+        parts.push({ path: `ppt/${target}`, label: `Slide ${i + 1}` });
+        const notes = (await relMap(`ppt/${target.replace("slides/", "slides/_rels/")}.rels`)).find((r) => r.type.endsWith("/notesSlide"));
+        if (notes) parts.push({ path: `ppt/${notes.target}`, label: `Catatan slide ${i + 1}` });
+      }
+      return parts;
+    }
+
+    async function readTemplate(file) {
+      const kind = file.name.toLowerCase().split(".").pop();
+      if (kind !== "docx" && kind !== "pptx") throw new Error("Template harus berupa file .docx atau .pptx (bukan .doc, .ppt, atau PDF).");
+      const buffer = await file.arrayBuffer();
+      const zip = await JSZip.loadAsync(buffer);
+      const items = [];
+      for (const part of await templateParts(zip, kind)) {
+        const doc = parseXml(await zip.file(part.path).async("string"));
+        xmlSegments(doc, kind === "docx" ? "w" : "a").forEach((nodes, seg) => {
+          const text = nodes.map((n) => n.textContent).join("");
+          items.push({ id: items.length + 1, path: part.path, label: part.label, seg, original: text, text });
+        });
+      }
+      if (!items.length) throw new Error("Tidak ada teks yang bisa diganti di template ini.");
+      return { kind, name: file.name, buffer, items, filled: false };
+    }
+
+    async function fillTemplate(tpl) {
+      const zip = await JSZip.loadAsync(tpl.buffer);
+      const ns = tpl.kind === "docx" ? "w" : "a";
+      for (const path of new Set(tpl.items.map((i) => i.path))) {
+        const doc = parseXml(await zip.file(path).async("string"));
+        const segments = xmlSegments(doc, ns);
+        tpl.items.filter((i) => i.path === path && i.text !== i.original).forEach((item) => {
+          const nodes = segments[item.seg];
+          // Teks baru memakai format run terpanjang pada potongan tersebut
+          const carrier = nodes.reduce((a, b) => (b.textContent.length > a.textContent.length ? b : a));
+          nodes.forEach((n) => { n.textContent = n === carrier ? item.text : ""; });
+          if (ns === "w") carrier.setAttribute("xml:space", "preserve");
+        });
+        zip.file(path, new XMLSerializer().serializeToString(doc));
+      }
+      const type = tpl.kind === "docx"
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+      return zip.generateAsync({ type: "blob", mimeType: type, compression: "DEFLATE" });
+    }
+
+    async function aiFillTemplate(callAI, tpl, brief, onProgress) {
+      const outline = tpl.items.map((i) => i.original).join(" | ").slice(0, 3000);
+      const items = tpl.items.map((i) => ({ ...i }));
+      let missed = 0;
+      for (let start = 0; start < items.length; start += 50) {
+        const batch = items.slice(start, start + 50);
+        onProgress(`AI mengisi template: bagian ${start / 50 + 1} dari ${Math.ceil(items.length / 50)}...`);
+        const prompt = `Tulis ulang isi template berikut untuk bahan baru. Struktur, urutan, gaya bahasa, penomoran, dan fungsi tiap potongan HARUS sama dengan aslinya.
+BAHAN BARU:
+${brief}
+
+GAMBARAN ISI TEMPLATE: ${outline}
+
+Aturan: balas SEMUA id. Panjang tiap teks mendekati aslinya (${tpl.kind === "pptx" ? "jangan lebih panjang, agar tidak keluar dari kotak slide" : "boleh sedikit berbeda"}). Label tetap (mis. "Nama", "BAB I", "DAFTAR PUSTAKA") biarkan sama. Jangan mengarang referensi, nomor surat, atau data; tulis "[isi ...]".
+Balas JSON murni: {"items":[{"id":1,"text":"..."}]}
+
+POTONGAN:
+${JSON.stringify(batch.map((i) => ({ id: i.id, bagian: i.label, text: i.original })))}`;
+        const data = parseJsonLoose(await callAI(prompt, "Anda editor dokumen yang patuh pada template.", true));
+        const answers = new Map((data.items || []).map((x) => [Number(x.id), x.text]));
+        batch.forEach((item) => {
+          if (typeof answers.get(item.id) === "string") item.text = answers.get(item.id);
+          else missed++;
+        });
+      }
+      return { tpl: { ...tpl, items, filled: true }, missed };
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    function FigureTable({ table }) {
+      return (
+        <table className="w-full text-xs border-collapse font-normal mb-1">
+          <thead><tr>{table.headers.map((h, i) => <th key={i} className="border border-slate-400 p-1">{h}</th>)}</tr></thead>
+          <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="border border-slate-400 p-1">{c}</td>)}</tr>)}</tbody>
+        </table>
+      );
+    }
+
+    function Figure({ fig }) {
+      return (
+        <figure className="my-2 text-center">
+          {fig.type === "table" ? <FigureTable table={fig} /> : fig.src ? <img src={fig.src} alt={fig.caption} className="max-h-64 mx-auto object-contain" /> : null}
+          <figcaption className="text-xs">{fig.caption}</figcaption>
+        </figure>
+      );
+    }
+
+    function TemplateUpload({ tpl, onPick, onClear }) {
+      return (
+        <div className="p-3 rounded-xl border border-dashed border-purple-300 bg-purple-50 text-xs space-y-1.5">
+          <label className="inline-block px-3 py-2 rounded-lg bg-white border border-purple-300 font-bold text-purple-800 cursor-pointer">
+            Upload Contoh Template ({onPick.kind})
+            <input type="file" accept={onPick.kind} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPick.run(f); }} />
+          </label>
+          {tpl ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">Dipakai: <strong>{tpl.name}</strong></span>
+              <button type="button" onClick={onClear} className="font-bold text-rose-600">Lepas</button>
+            </div>
+          ) : (
+            <p className="text-slate-600">Opsional. Hasil AI memakai desain file contoh Anda.</p>
+          )}
+        </div>
+      );
+    }
+
+    function TemplateResult({ tpl, onChange, onDownload }) {
+      return (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <h2 className="font-extrabold text-base">Hasil dari Template</h2>
+            <button type="button" disabled={!tpl.filled} onClick={onDownload} className="bg-[#0F172A] text-white px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40">
+              Download .{tpl.kind.toUpperCase()}
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">
+            {tpl.filled ? "Periksa dan ubah teks bila perlu. Desain terlihat setelah file diunduh dan dibuka." : "Template terbaca. Isi formulir lalu klik tombol Generate."}
+          </p>
+          <div className="space-y-2 max-h-[70vh] overflow-y-auto">
+            {tpl.items.map((item, i) => (
+              <div key={item.id} className="text-xs">
+                {item.label !== tpl.items[i - 1]?.label && <div className="font-extrabold text-purple-800 mb-1">{item.label}</div>}
+                <div className="text-slate-400">Asli: {item.original}</div>
+                <textarea rows="2" aria-label={`Teks ${item.id}`} value={item.text} onChange={(e) => onChange(item.id, e.target.value)} className="w-full border border-slate-200 rounded-lg p-2" />
+              </div>
+            ))}
+          </div>
+        </div>
+      );
     }
 
     function App() {
@@ -410,7 +730,7 @@
           localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs));
         } catch {
           try {
-            localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs, (k, v) => (k === "customImage" ? null : v)));
+            localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(docs, (k, v) => (k === "customImage" || k === "src" ? null : v)));
             notify("Penyimpanan browser penuh: riwayat disimpan tanpa gambar.", "info");
           } catch {
             notify("Penyimpanan browser penuh: hapus sebagian riwayat dokumen.", "error");
@@ -426,6 +746,120 @@
 
       const notify = (text, type = "info") => setStatusMsg({ text, type });
 
+      const persist = (key, value) => {
+        try { localStorage.setItem(key, value); }
+        catch { notify("Penyimpanan browser penuh, pengaturan tidak tersimpan.", "error"); }
+      };
+
+      // Penyedia gambar
+      const [imageProvider, setImageProvider] = useState(() => localStorage.getItem(STORAGE_KEYS.IMAGE_PROVIDER) === "cloudflare" ? "cloudflare" : "pollinations");
+      const [cf, setCf] = useState(() => ({ account: "", token: "", proxy: "", model: CF_MODELS[0].id, ...loadJson(STORAGE_KEYS.CF, {}) }));
+      const [cfInput, setCfInput] = useState({ account: "", token: "", proxy: "" });
+      const chooseImageProvider = (value) => { setImageProvider(value); persist(STORAGE_KEYS.IMAGE_PROVIDER, value); };
+      const saveCf = (next) => { setCf(next); persist(STORAGE_KEYS.CF, JSON.stringify(next)); };
+      const makeImage = (promptText) =>
+        imageProvider === "cloudflare"
+          ? generateCloudflareImage(promptText, cf, imageStyle)
+          : generatePollinationsImage(promptText, pollinationsKey.trim(), imageModel, imageStyle);
+
+      // Logo aplikasi (diganti dari Admin Panel)
+      const [appLogo, setAppLogo] = useState(() => localStorage.getItem(STORAGE_KEYS.APP_LOGO) || "");
+      useEffect(() => {
+        let link = document.querySelector("link[rel=icon]");
+        if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
+        link.href = appLogo || "data:,";
+      }, [appLogo]);
+
+      // Kop surat & logo dokumen
+      const [kop, setKop] = useState(() => ({ use: false, onSlides: false, name: "", unit: "", address: "", contact: "", logo: "", ...loadJson(STORAGE_KEYS.KOP, {}) }));
+      const updateKop = (patch) => setKop((prev) => ({ ...prev, ...patch }));
+      useEffect(() => { persist(STORAGE_KEYS.KOP, JSON.stringify(kop)); }, [kop]);
+
+      const [busyTool, setBusyTool] = useState("");
+      const runTool = async (label, task) => {
+        setBusyTool(label);
+        try { await task(); }
+        catch (err) { notify(err.message, "error"); }
+        finally { setBusyTool(""); }
+      };
+
+      const pickImageFile = async (file, maxSide, type) => compressImage(await blobToDataUrl(file), maxSide, type);
+
+      const makeLogo = () => runTool("Membuat logo...", async () => {
+        const name = kop.name || wordForm.institution || pptForm.institution;
+        if (!name) throw new Error("Isi nama instansi pada Kop Surat terlebih dahulu.");
+        const svg = await callAI(`Buat logo sederhana dan orisinal untuk "${name}". Balas HANYA kode SVG dengan viewBox="0 0 512 512", tanpa gambar eksternal.`, "Anda desainer logo.");
+        updateKop({ logo: await svgToPng(svg) });
+        notify("Logo dibuat.", "success");
+      });
+
+      // Template unggahan pengguna
+      const [pptTpl, setPptTpl] = useState(null);
+      const [wordTpl, setWordTpl] = useState(null);
+      const pickTemplate = (kind, setter) => ({
+        kind,
+        run: async (file) => {
+          try {
+            if (!file.name.toLowerCase().endsWith(kind)) throw new Error(`Pilih file ${kind}`);
+            setter(await readTemplate(file));
+            notify(`Template "${file.name}" terbaca.`, "success");
+          } catch (err) {
+            notify(`Template tidak bisa dibaca: ${err.message}`, "error");
+          }
+        },
+      });
+      const editTemplate = (setter) => (id, text) =>
+        setter((prev) => ({ ...prev, items: prev.items.map((i) => (i.id === id ? { ...i, text } : i)) }));
+      const generateFromTemplate = async (tpl, setter, brief) => {
+        setLoading(true);
+        try {
+          const { tpl: filled, missed } = await aiFillTemplate(callAI, tpl, brief, (t) => notify(t, "info"));
+          setter(filled);
+          notify(missed ? `Selesai, tetapi ${missed} potongan tidak dijawab AI dan masih berisi teks asli. Periksa sebelum dipakai.` : "Template berhasil diisi. Periksa lalu unduh.", missed ? "error" : "success");
+          addLog(`Isi template: ${tpl.name}`);
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          setLoading(false);
+        }
+      };
+      const downloadTemplate = async (tpl, title) => {
+        try {
+          const filename = `${(title || "hasil").replace(/[^\p{L}\p{N}_ -]/gu, "").trim().replace(/\s+/g, "_") || "hasil"}.${tpl.kind}`;
+          downloadBlob(await fillTemplate(tpl), filename);
+          setDocs((prev) => [{ id: Date.now(), name: filename, type: tpl.kind.toUpperCase(), subType: `Template: ${tpl.name}`, date: new Date().toLocaleDateString("id-ID") }, ...prev]);
+          addLog(`Unduh dari template: ${filename}`);
+        } catch (err) {
+          notify(err.message, "error");
+        }
+      };
+
+      // Tabel & bagan untuk slide
+      const slideContext = (s) => `Presentasi: ${pptForm.title}. Slide: ${s.title}. Poin: ${(s.points || []).join("; ")}`;
+      const addSlideTable = (s) => runTool("Membuat tabel...", async () => {
+        updateSlide(s.id, { table: await aiTable(callAI, slideContext(s)), isDiagram: false, customImage: null });
+      });
+      const addSlideDiagram = (s, kind) => runTool("Membuat bagan...", async () => {
+        const d = await aiDiagram(callAI, kind, slideContext(s));
+        updateSlide(s.id, { customImage: d.src, isDiagram: true, table: null });
+      });
+
+      // Gambar, tabel, dan bagan untuk bagian Word
+      const addFigure = (secId, figure) =>
+        setWordSections((prev) => prev.map((s) => (s.id === secId ? { ...s, figures: [...(s.figures || []), { id: newId(), ...figure }] } : s)));
+      const removeFigure = (secId, figId) =>
+        setWordSections((prev) => prev.map((s) => (s.id === secId ? { ...s, figures: s.figures.filter((f) => f.id !== figId) } : s)));
+      const sectionContext = (s) => `Dokumen: ${wordForm.title}. Bagian: ${s.heading} ${s.subHeading || ""}. Isi: ${(s.paragraphs || []).join(" ").slice(0, 1500)}`;
+      const addWordImage = (s) => runTool("Membuat gambar...", async () => {
+        const src = await makeImage(`${s.subHeading || s.heading || wordForm.title}. ${wordForm.topic}`);
+        const img = await loadImage(src);
+        addFigure(s.id, { type: "image", src, width: img.width, height: img.height, caption: s.subHeading || s.heading || wordForm.title });
+      });
+      const addWordTable = (s) => runTool("Membuat tabel...", async () => addFigure(s.id, { type: "table", ...(await aiTable(callAI, sectionContext(s))) }));
+      const addWordDiagram = (s, kind) => runTool("Membuat bagan...", async () => addFigure(s.id, { type: "image", ...(await aiDiagram(callAI, kind, sectionContext(s))) }));
+      const normalizeSection = (s) => ({ ...s, id: s.id || newId(), paragraphs: [].concat(s.paragraphs || []).map(String) });
+      const isLetter = ["Surat Resmi", "Berita Acara", "Undangan"].includes(wordForm.docType);
+
       const addLog = (action) => {
         setLogs((prev) => [
           { id: Date.now(), action, time: new Date().toLocaleString("id-ID") },
@@ -438,12 +872,15 @@
         const gem = keyInput.trim();
         const oai = openaiInput.trim();
         const pol = pollinationsInput.trim();
+        const cfNew = Object.fromEntries(Object.entries(cfInput).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+        if (cfNew.proxy && !/^https:\/\//i.test(cfNew.proxy)) return notify("URL Worker harus diawali https://", "error");
+        if (Object.keys(cfNew).length) { saveCf({ ...cf, ...cfNew }); setCfInput({ account: "", token: "", proxy: "" }); }
         if (gem) { localStorage.setItem(STORAGE_KEYS.API_KEY, gem); setApiKey(gem); setKeyInput(""); }
         if (oai) { localStorage.setItem(STORAGE_KEYS.OPENAI_KEY, oai); setOpenaiKey(oai); setOpenaiInput(""); }
         if (pol) { localStorage.setItem(STORAGE_KEYS.POLLINATIONS_KEY, pol); setPollinationsKey(pol); setPollinationsInput(""); }
         const activeKey = isOpenAI ? oai || openaiKey : gem || apiKey;
         setApiStatus(activeKey ? "Tersimpan (Siap Diuji)" : "Belum Diatur");
-        if (gem || oai || pol) {
+        if (gem || oai || pol || Object.keys(cfNew).length) {
           notify("API Key tersimpan di browser ini.", "success");
           addLog("Menyimpan API Key");
         } else {
@@ -483,12 +920,12 @@
         try {
           for (const s of targets) {
             setGenImageLoading(`Membuat gambar ${done + 1} dari ${targets.length}...`);
-            const image = await generatePollinationsImage(defaultImagePrompt(s), pollinationsKey.trim(), imageModel, imageStyle);
-            updateSlide(s.id, { customImage: image });
+            const image = await makeImage(defaultImagePrompt(s));
+            updateSlide(s.id, { customImage: image, isDiagram: false, table: null });
             done++;
           }
           notify(`${done} gambar berhasil ditambahkan ke slide.`, "success");
-          addLog(`Generate ${done} gambar Pollinations`);
+          addLog(`Generate ${done} gambar (${imageProvider})`);
         } catch (err) {
           notify(`${err.message}${done ? ` (${done} gambar sudah berhasil dibuat)` : ""}`, "error");
         } finally {
@@ -509,6 +946,9 @@
 
       const generatePpt = async (e) => {
         e.preventDefault();
+        if (pptTpl) {
+          return generateFromTemplate(pptTpl, setPptTpl, `Judul: ${pptForm.title}\nTopik: ${pptForm.topic}\nInstruksi: ${pptForm.description || "-"}\nPenyusun: ${pptForm.author || "-"} (${pptForm.institution || "-"})`);
+        }
         setLoading(true);
         notify(`${providerName} sedang menyusun struktur presentasi...`, "info");
         try {
@@ -600,6 +1040,24 @@ Balas JSON murni dengan format: ${SLIDE_FORMAT}`;
             });
           }
 
+          if (kop.onSlides && kop.logo) {
+            slide.addImage({ data: kop.logo, x: 9.15, y: 0.25, w: 0.6, h: 0.6 });
+          }
+          if (s.table) {
+            const head = s.table.headers.map((t) => ({ text: t, options: { bold: true, color: tpl.bg, fill: { color: tpl.accent } } }));
+            const body = s.table.rows.map((r) => r.map((t) => ({ text: t, options: { color: tpl.text, fill: { color: tpl.card } } })));
+            slide.addTable([head, ...body], { x: 0.6, y: 1.65, w: 8.8, fontSize: 12, fontFace: "Calibri", border: { pt: 1, color: tpl.accent } });
+            if (s.speakerNotes) slide.addNotes(s.speakerNotes);
+            return;
+          }
+          if (s.isDiagram && s.customImage && sizes[idx]) {
+            const ratio = sizes[idx].width / sizes[idx].height;
+            const w = Math.min(8.8, 3.6 * ratio);
+            slide.addImage({ data: s.customImage, x: (10 - w) / 2, y: 1.6, w, h: w / ratio });
+            if (s.speakerNotes) slide.addNotes(s.speakerNotes);
+            return;
+          }
+
           const hasImg = Boolean(s.customImage);
           const bullets = (s.points || []).map((b) => ({
             text: b,
@@ -642,6 +1100,9 @@ Balas JSON murni dengan format: ${SLIDE_FORMAT}`;
       // =========================================================================
       const generateWord = async (e) => {
         e.preventDefault();
+        if (wordTpl) {
+          return generateFromTemplate(wordTpl, setWordTpl, `Jenis: ${wordForm.docType}\nJudul: ${wordForm.title}\nTopik: ${wordForm.topic}\nInstruksi: ${wordForm.instructions || "-"}\nPenyusun: ${wordForm.author || "-"} (${wordForm.institution || "-"}, ${wordForm.year})`);
+        }
         setLoading(true);
         notify(`${providerName} sedang menyusun dokumen Word...`, "info");
         try {
@@ -649,7 +1110,7 @@ Balas JSON murni dengan format: ${SLIDE_FORMAT}`;
 Aturan:
 1. Gunakan Bahasa Indonesia formal dan akademis.
 2. Pisahkan paragraf dengan \\n\\n.
-3. Jangan pernah mengarang DOI atau jurnal fiktif pada daftar pustaka; beri penanda "[Perlu Verifikasi Sumber Asli]".`;
+3. Jangan pernah mengarang DOI atau jurnal fiktif pada daftar pustaka; beri penanda "[Perlu Verifikasi Sumber Asli]".${isLetter ? "\n4. Ini surat/berita acara: tanpa BAB. preface dan bibliography harus kosong; heading dan subHeading berupa string kosong." : ""}`;
 
           const prompt = `Buat dokumen Word dalam JSON valid dengan format persis:
 {"preface":"...","sections":[{"heading":"BAB I. PENDAHULUAN","subHeading":"1.1 Latar Belakang","paragraphs":["Paragraf 1","Paragraf 2"]}],"bibliography":["Referensi 1 [Perlu Verifikasi Sumber Asli]"]}
@@ -665,7 +1126,7 @@ Detail Dokumen:
           const raw = await callAI(prompt, sys, true);
           const parsed = parseJsonLoose(raw);
           setWordPreface(parsed.preface || "");
-          setWordSections(Array.isArray(parsed.sections) ? parsed.sections : []);
+          setWordSections(Array.isArray(parsed.sections) ? parsed.sections.map((s) => normalizeSection({ ...s, id: newId() })) : []);
           setWordBibliography(Array.isArray(parsed.bibliography) ? parsed.bibliography : []);
           setWordPreviewMode(false);
           notify(`Dokumen "${wordForm.docType}" berhasil dibuat!`, "success");
@@ -719,7 +1180,8 @@ Detail Dokumen:
         if (!wordSections.length) return;
         const {
           Document, Packer, Paragraph, HeadingLevel, TextRun,
-          AlignmentType, PageBreak, Header, Footer, PageNumber
+          AlignmentType, PageBreak, Header, Footer, PageNumber,
+          ImageRun, Table, TableRow, TableCell, WidthType, BorderStyle
         } = window.docx;
 
         const cmToTwip = (cm) => Math.round(Number(cm || 2.5) * 566.93);
@@ -741,7 +1203,62 @@ Detail Dokumen:
         };
         const pageSize = paperDimensions[wordFormat.paperSize] || paperDimensions.A4;
 
-        const children = [
+        const toBytes = (dataUrl) => Uint8Array.from(atob(dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
+        const textWidth = pageSize.width - cmToTwip(wordFormat.marginLeft) - cmToTwip(wordFormat.marginRight);
+        const maxPx = Math.floor((textWidth / 1440) * 96);
+        const run = (text, size, bold) => new TextRun({ text, bold, size, font: wordFormat.fontFamily });
+        const center = (text, size, bold) => new Paragraph({ alignment: AlignmentType.CENTER, children: [run(text, size, bold)] });
+        const counter = { image: 0, table: 0 };
+
+        const figureBlocks = (fig) => {
+          if (fig.type === "table") {
+            const colWidth = Math.floor(textWidth / fig.headers.length);
+            const row = (cells, bold) => new TableRow({
+              tableHeader: bold,
+              children: cells.map((t) => new TableCell({ width: { size: colWidth, type: WidthType.DXA }, margins: { left: 80, right: 80 }, children: [new Paragraph({ children: [run(t, halfPt - 2, bold)] })] })),
+            });
+            return [
+              center(`Tabel ${++counter.table}. ${fig.caption}`, halfPt, true),
+              new Table({ columnWidths: fig.headers.map(() => colWidth), width: { size: colWidth * fig.headers.length, type: WidthType.DXA }, rows: [row(fig.headers, true), ...fig.rows.map((r) => row(r, false))] }),
+              new Paragraph({ spacing: { after: 160 }, children: [] }),
+            ];
+          }
+          if (!fig.src) return [];
+          const width = Math.min(maxPx, fig.width > fig.height ? maxPx : 340);
+          return [
+            new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: toBytes(fig.src), transformation: { width, height: Math.round((width * fig.height) / fig.width) } })] }),
+            new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 200 }, children: [run(`Gambar ${++counter.image}. ${fig.caption}`, halfPt, false)] }),
+          ];
+        };
+
+        const letterhead = () => {
+          if (!kop.use) return [];
+          const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+          const line = { style: BorderStyle.DOUBLE, size: 8, color: "000000" };
+          const logoWidth = 1500;
+          const cell = (width, children) => new TableCell({ width: { size: width, type: WidthType.DXA }, borders: { top: none, left: none, right: none, bottom: line }, children });
+          const text = [
+            kop.name && center(kop.name.toUpperCase(), 30, true),
+            kop.unit && center(kop.unit, 24, true),
+            kop.address && center(kop.address, 20, false),
+            kop.contact && center(kop.contact, 18, false),
+          ].filter(Boolean);
+          if (!text.length) text.push(center("", 20, false));
+          const cells = kop.logo
+            ? [cell(logoWidth, [new Paragraph({ children: [new ImageRun({ data: toBytes(kop.logo), transformation: { width: 85, height: 85 } })] })]), cell(textWidth - logoWidth, text)]
+            : [cell(textWidth, text)];
+          return [
+            new Table({
+              columnWidths: kop.logo ? [logoWidth, textWidth - logoWidth] : [textWidth],
+              width: { size: textWidth, type: WidthType.DXA },
+              borders: { top: none, bottom: line, left: none, right: none, insideHorizontal: none, insideVertical: none },
+              rows: [new TableRow({ children: cells })],
+            }),
+            new Paragraph({ spacing: { after: 200 }, children: [] }),
+          ];
+        };
+
+        const cover = isLetter ? [] : [
           // Halaman Sampul
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -809,9 +1326,10 @@ Detail Dokumen:
             ],
           }),
         ];
+        const children = [...letterhead(), ...cover];
 
         // Kata Pengantar
-        if (wordPreface.trim()) {
+        if (!isLetter && wordPreface.trim()) {
           children.push(
             new Paragraph({
               heading: HeadingLevel.HEADING_1,
@@ -837,19 +1355,12 @@ Detail Dokumen:
 
         // Isi BAB & Sub-BAB
         wordSections.forEach((sec) => {
-          children.push(
+          if (sec.heading) children.push(
             new Paragraph({
               heading: HeadingLevel.HEADING_1,
               alignment: AlignmentType.CENTER,
               spacing: { before: 260, after: 180 },
-              children: [
-                new TextRun({
-                  text: (sec.heading || "BAGIAN").toUpperCase(),
-                  bold: true,
-                  size: (wordFormat.fontSize + 2) * 2,
-                  font: wordFormat.fontFamily,
-                }),
-              ],
+              children: [run(sec.heading.toUpperCase(), (wordFormat.fontSize + 2) * 2, true)],
             })
           );
 
@@ -883,6 +1394,7 @@ Detail Dokumen:
               );
             }
           });
+          (sec.figures || []).forEach((fig) => children.push(...figureBlocks(fig)));
         });
 
         // Daftar Pustaka
@@ -929,7 +1441,7 @@ Detail Dokumen:
                   children: [
                     new Paragraph({
                       alignment: AlignmentType.RIGHT,
-                      children: [new TextRun({ text: wordFormat.headerText || "", size: 18, color: "64748B", font: wordFormat.fontFamily })],
+                      children: [new TextRun({ text: kop.use ? "" : wordFormat.headerText || "", size: 18, color: "64748B", font: wordFormat.fontFamily })],
                     }),
                   ],
                 }),
@@ -1005,9 +1517,9 @@ Detail Dokumen:
           }`}>
             <div className="flex items-center justify-between pb-4 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-extrabold shadow">
+                {appLogo ? <img src={appLogo} alt="Logo" className="w-9 h-9 rounded-xl object-contain bg-white" /> : <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-extrabold shadow">
                   R
-                </div>
+                </div>}
                 <div>
                   <div className="font-bold tracking-wide text-sm">SMART OFFICE AI</div>
                   <div className="text-[11px] text-purple-300">RIVORA SMART OFFICE</div>
@@ -1196,15 +1708,22 @@ Detail Dokumen:
                       <input placeholder="Nama penyusun" value={pptForm.author} onChange={(e) => setPptForm({ ...pptForm, author: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                       <input placeholder="Institusi" value={pptForm.institution} onChange={(e) => setPptForm({ ...pptForm, institution: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                     </div>
+                    <TemplateUpload tpl={pptTpl} onPick={pickTemplate(".pptx", setPptTpl)} onClear={() => setPptTpl(null)} />
+                    {pptTpl && <p className="text-xs text-amber-700">Mode template: jumlah slide, rasio, gaya desain, dan gambar mengikuti file contoh.</p>}
                     <label className="flex items-start gap-2 text-xs font-semibold text-slate-700">
                       <input type="checkbox" checked={autoImages} onChange={(e) => setAutoImages(e.target.checked)} className="mt-0.5" />
-                      <span>Buat gambar/foto otomatis untuk semua slide (Pollinations AI)</span>
+                      <span>Buat gambar/foto otomatis untuk semua slide</span>
                     </label>
                     <button disabled={loading || Boolean(genImageLoading)} className="w-full bg-gradient-to-r from-indigo-700 to-purple-700 hover:from-indigo-600 hover:to-purple-600 text-white py-2.5 rounded-xl font-bold text-sm shadow">
                       {loading ? "Menyusun Slide..." : "Generate Slide AI"}
                     </button>
                   </form>
 
+                  {pptTpl ? (
+                  <div className="lg:col-span-8 bg-white p-5 rounded-2xl border border-slate-200">
+                    <TemplateResult tpl={pptTpl} onChange={editTemplate(setPptTpl)} onDownload={() => downloadTemplate(pptTpl, pptForm.title)} />
+                  </div>
+                  ) : (
                   <div className="lg:col-span-8 bg-white p-5 rounded-2xl border border-slate-200 space-y-4 print-area">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 no-print">
                       <h2 className="font-extrabold text-base text-slate-900">Editor Slide Interaktif ({slides.length})</h2>
@@ -1305,13 +1824,17 @@ Detail Dokumen:
 
                           {/* Gambar / Foto Slide: Pollinations AI atau unggah manual */}
                           <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 no-print">
-                            <div className="text-xs font-extrabold text-slate-700">Gambar / Foto Slide (Pollinations AI)</div>
+                            <div className="text-xs font-extrabold text-slate-700">Gambar / Foto Slide</div>
+                            <select aria-label="Penyedia gambar" value={imageProvider} onChange={(e) => chooseImageProvider(e.target.value)} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold">
+                              <option value="pollinations">Pollinations AI</option>
+                              <option value="cloudflare">Cloudflare AI</option>
+                            </select>
                             <div className="grid sm:grid-cols-2 gap-2">
                               <select aria-label="Gaya gambar" value={imageStyle} onChange={(e) => { setImageStyle(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_STYLE, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
                                 {Object.keys(IMAGE_STYLES).map((s) => <option key={s}>{s}</option>)}
                               </select>
-                              <select aria-label="Model gambar" value={imageModel} onChange={(e) => { setImageModel(e.target.value); localStorage.setItem(STORAGE_KEYS.IMAGE_MODEL, e.target.value); }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
-                                {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                              <select aria-label="Model gambar" value={imageProvider === "cloudflare" ? cf.model : imageModel} onChange={(e) => { if (imageProvider === "cloudflare") saveCf({ ...cf, model: e.target.value }); else { setImageModel(e.target.value); persist(STORAGE_KEYS.IMAGE_MODEL, e.target.value); } }} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                                {(imageProvider === "cloudflare" ? CF_MODELS : IMAGE_MODELS).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                               </select>
                             </div>
                             <textarea
@@ -1354,6 +1877,30 @@ Detail Dokumen:
                                 </button>
                               )}
                             </div>
+                          </div>
+
+                          {/* Tabel, bagan, dan logo (AI teks) */}
+                          <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold no-print">
+                            <span className="w-full font-extrabold text-slate-700">Tabel, Bagan & Logo ({providerName})</span>
+                            {busyTool ? <span className="text-purple-700 animate-pulse">{busyTool}</span> : (
+                              <>
+                                <button type="button" onClick={() => addSlideTable(slides[activeSlideIdx])} className="px-3 py-1.5 rounded-lg border bg-white">Tabel</button>
+                                <button type="button" onClick={() => addSlideDiagram(slides[activeSlideIdx], "teori")} className="px-3 py-1.5 rounded-lg border bg-white">Kerangka Teori</button>
+                                <button type="button" onClick={() => addSlideDiagram(slides[activeSlideIdx], "konsep")} className="px-3 py-1.5 rounded-lg border bg-white">Kerangka Konsep</button>
+                                <button type="button" onClick={makeLogo} className="px-3 py-1.5 rounded-lg border bg-white">Buat Logo</button>
+                              </>
+                            )}
+                            <label className="flex items-center gap-1.5"><input type="checkbox" checked={kop.onSlides} onChange={(e) => updateKop({ onSlides: e.target.checked })} />Logo di setiap slide</label>
+                            {kop.logo && <img src={kop.logo} alt="Logo dokumen" className="h-8 w-8 object-contain" />}
+                            {(slides[activeSlideIdx].table || slides[activeSlideIdx].isDiagram) && (
+                              <p className="w-full font-normal text-amber-700">Di file PPTX, {slides[activeSlideIdx].table ? "tabel" : "bagan"} menggantikan poin materi pada slide ini.</p>
+                            )}
+                            {slides[activeSlideIdx].table && (
+                              <div className="w-full overflow-x-auto">
+                                <FigureTable table={slides[activeSlideIdx].table} />
+                                <button type="button" onClick={() => updateSlide(slides[activeSlideIdx].id, { table: null })} className="text-rose-600">Hapus Tabel</button>
+                              </div>
+                            )}
                           </div>
 
                           {/* Input Edit Slide Aktif */}
@@ -1421,6 +1968,7 @@ Detail Dokumen:
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -1450,10 +1998,25 @@ Detail Dokumen:
                           <input placeholder="Nama penyusun" value={wordForm.author} onChange={(e) => setWordForm({ ...wordForm, author: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                           <input placeholder="Institusi" value={wordForm.institution} onChange={(e) => setWordForm({ ...wordForm, institution: e.target.value })} className="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                         </div>
+                        <TemplateUpload tpl={wordTpl} onPick={pickTemplate(".docx", setWordTpl)} onClear={() => setWordTpl(null)} />
                         <button disabled={loading} className="w-full bg-[#0F172A] hover:bg-slate-800 text-white py-2.5 rounded-xl font-bold text-sm shadow">
                           {loading ? "Menyusun Dokumen..." : "Generate Dokumen AI"}
                         </button>
                       </form>
+
+                      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2 text-xs">
+                        <h3 className="font-extrabold text-sm text-slate-900 border-b pb-2">Kop Surat & Logo</h3>
+                        <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={kop.use} onChange={(e) => updateKop({ use: e.target.checked })} />Pakai kop surat di dokumen</label>
+                        {[["name", "Nama instansi"], ["unit", "Unit / fakultas"], ["address", "Alamat"], ["contact", "Telepon, email, website"]].map(([k, label]) => (
+                          <input key={k} aria-label={label} placeholder={label} value={kop[k]} onChange={(e) => updateKop({ [k]: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                        ))}
+                        <div className="flex flex-wrap items-center gap-2 font-bold">
+                          {kop.logo && <img src={kop.logo} alt="Logo dokumen" className="h-10 w-10 object-contain" />}
+                          <label className="px-3 py-1.5 rounded-lg border cursor-pointer">Upload Logo<input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) runTool("Memuat logo...", async () => updateKop({ logo: await pickImageFile(f, 512, "image/png") })); }} /></label>
+                          <button type="button" disabled={Boolean(busyTool)} onClick={makeLogo} className="px-3 py-1.5 rounded-lg border disabled:opacity-50">{busyTool || "Buat Logo (AI)"}</button>
+                          {kop.logo && <button type="button" onClick={() => updateKop({ logo: "" })} className="text-rose-600">Hapus</button>}
+                        </div>
+                      </div>
 
                       {/* Pengaturan Margin, Kertas, Font & Spasi Word */}
                       <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
@@ -1523,6 +2086,11 @@ Detail Dokumen:
                     </div>
 
                     {/* Kolom Kanan: Editor Dokumen Word & Tombol Parafrase AI */}
+                    {wordTpl ? (
+                    <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200">
+                      <TemplateResult tpl={wordTpl} onChange={editTemplate(setWordTpl)} onDownload={() => downloadTemplate(wordTpl, wordForm.title)} />
+                    </div>
+                    ) : (
                     <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4 print-area">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 no-print">
                         <h2 className="font-extrabold text-base text-slate-900">Editor Dokumen Word</h2>
@@ -1562,7 +2130,13 @@ Detail Dokumen:
                               paddingRight: `${wordFormat.marginRight * 10}px`,
                             }}
                           >
-                            <div className="text-center border-b pb-6 mb-6">
+                            {kop.use && (
+                              <div className="flex items-center gap-3 border-b-4 border-double border-black pb-2 mb-4" style={{ textAlign: "center" }}>
+                                {kop.logo && <img src={kop.logo} alt="Logo" className="h-16 w-16 object-contain" />}
+                                <div className="flex-1"><div className="font-bold uppercase">{kop.name}</div><div className="font-bold">{kop.unit}</div><div className="text-xs">{kop.address}</div><div className="text-xs">{kop.contact}</div></div>
+                              </div>
+                            )}
+                            <div className={isLetter ? "hidden" : "text-center border-b pb-6 mb-6"}>
                               <div className="font-bold uppercase text-indigo-900">{wordForm.docType}</div>
                               <h1 className="text-xl font-bold uppercase mt-2">{wordForm.title}</h1>
                               <p className="text-sm mt-4">{wordForm.author} — {wordForm.institution} ({wordForm.year})</p>
@@ -1578,6 +2152,7 @@ Detail Dokumen:
                                 <h2 className="text-center font-bold uppercase mb-2">{sec.heading}</h2>
                                 {sec.subHeading && <h3 className="font-bold mb-2 text-left">{sec.subHeading}</h3>}
                                 {(sec.paragraphs || []).map((p, i) => <p key={i} className="mb-3 indent-8">{p}</p>)}
+                                {(sec.figures || []).map((fig) => <Figure key={fig.id} fig={fig} />)}
                               </div>
                             ))}
                           </div>
@@ -1669,6 +2244,22 @@ Detail Dokumen:
                                   }}
                                   className="w-full text-sm border border-slate-200 rounded-lg p-2.5 leading-relaxed"
                                 />
+                                <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                                  {busyTool ? <span className="text-purple-700 animate-pulse">{busyTool}</span> : (
+                                    <>
+                                      <button type="button" onClick={() => addWordImage(sec)} className="px-2.5 py-1 rounded-lg border">Gambar/Foto ({imageProvider === "cloudflare" ? "Cloudflare" : "Pollinations"})</button>
+                                      <button type="button" onClick={() => addWordTable(sec)} className="px-2.5 py-1 rounded-lg border">Tabel</button>
+                                      <button type="button" onClick={() => addWordDiagram(sec, "teori")} className="px-2.5 py-1 rounded-lg border">Kerangka Teori</button>
+                                      <button type="button" onClick={() => addWordDiagram(sec, "konsep")} className="px-2.5 py-1 rounded-lg border">Kerangka Konsep</button>
+                                    </>
+                                  )}
+                                </div>
+                                {(sec.figures || []).map((fig) => (
+                                  <div key={fig.id} className="border rounded-lg p-2 overflow-x-auto">
+                                    <Figure fig={fig} />
+                                    <button type="button" onClick={() => removeFigure(sec.id, fig.id)} className="text-[11px] font-bold text-rose-600">Hapus</button>
+                                  </div>
+                                ))}
                               </div>
                             ))}
                           </div>
@@ -1679,6 +2270,7 @@ Detail Dokumen:
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1698,18 +2290,20 @@ Detail Dokumen:
                           <div className="text-xs text-slate-500">{d.type} • {d.subType || ""} • {d.date}</div>
                         </div>
                         <div className="flex gap-2">
-                          <button
+                          {d.payload && <button
                             onClick={() => {
                               if (d.type === "PPTX" && d.payload) {
                                 setPptForm(d.payload.pptForm);
                                 setSlides((d.payload.slides || []).map(normalizeSlide));
+                                setPptTpl(null);
                                 setActiveSlideIdx(0);
                                 setMenu("ppt");
                               } else if (d.type === "DOCX" && d.payload) {
                                 setWordForm(d.payload.wordForm);
                                 if (d.payload.wordFormat) setWordFormat(d.payload.wordFormat);
                                 setWordPreface(d.payload.wordPreface || "");
-                                setWordSections(d.payload.wordSections || []);
+                                setWordSections((d.payload.wordSections || []).map(normalizeSection));
+                                setWordTpl(null);
                                 setWordBibliography(d.payload.wordBibliography || []);
                                 setMenu("word");
                               }
@@ -1717,7 +2311,7 @@ Detail Dokumen:
                             className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50"
                           >
                             Buka / Edit
-                          </button>
+                          </button>}
                           <button
                             onClick={() => setDocs((prev) => prev.filter((x) => x.id !== d.id))}
                             className="text-xs font-bold px-3 py-1.5 rounded-lg text-rose-600 border border-rose-200 hover:bg-rose-50"
@@ -1784,7 +2378,7 @@ Detail Dokumen:
                     <div>Pollinations API Key: <strong>{pollinationsKey ? "Tersimpan" : "Belum Diatur"}</strong></div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Pilihan Generate AI (teks PPT & Word)</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">AI Teks: teks, tabel, logo, kop surat, kerangka teori/konsep</label>
                     <select
                       value={provider}
                       onChange={(e) => {
@@ -1795,8 +2389,8 @@ Detail Dokumen:
                       }}
                       className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold"
                     >
-                      <option value="gemini">Google Gemini</option>
-                      <option value="openai">OpenAI (ChatGPT)</option>
+                      <option value="gemini">Google Gemini (ada kuota gratis)</option>
+                      <option value="openai">OpenAI ChatGPT (berbayar)</option>
                     </select>
                   </div>
                   <div>
@@ -1823,13 +2417,27 @@ Detail Dokumen:
                   {[
                     ["Gemini API Key (aistudio.google.com)", keyInput, setKeyInput, "Tempel Gemini API Key..."],
                     ["OpenAI API Key (platform.openai.com)", openaiInput, setOpenaiInput, "Tempel OpenAI API Key (sk-...)"],
-                    ["Pollinations API Key (enter.pollinations.ai), untuk gambar slide", pollinationsInput, setPollinationsInput, "Tempel Pollinations API Key..."],
+                    ["Pollinations API Key (enter.pollinations.ai), untuk gambar/foto", pollinationsInput, setPollinationsInput, "Tempel Pollinations API Key..."],
                   ].map(([label, value, setter, placeholder]) => (
                     <div key={label}>
                       <label className="block text-xs font-bold text-slate-700 mb-1">{label}</label>
                       <input type="password" autoComplete="off" value={value} onChange={(e) => setter(e.target.value)} placeholder={placeholder} className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono" />
                     </div>
                   ))}
+                  <div className="space-y-2 p-3 rounded-xl border border-orange-200 bg-orange-50">
+                    <div className="text-xs font-extrabold text-slate-800">API Key Cloudflare (gambar/foto, ada kuota gratis harian)</div>
+                    {[["account", "Account ID", "text"], ["token", "API Token (izin Workers AI)", "password"], ["proxy", "URL Worker (https://...workers.dev)", "text"]].map(([k, label, type]) => (
+                      <input key={k} type={type} autoComplete="off" aria-label={label} placeholder={cf[k] ? `${label}: tersimpan` : label} value={cfInput[k]} onChange={(e) => setCfInput({ ...cfInput, [k]: e.target.value })} className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono" />
+                    ))}
+                    <p className="text-xs text-slate-600">Cloudflare menolak panggilan langsung dari browser, jadi URL Worker wajib. Pasang file worker.js sekali di akun Cloudflare Anda.</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">AI Gambar/Foto (PPT & Word)</label>
+                    <select aria-label="AI Gambar" value={imageProvider} onChange={(e) => chooseImageProvider(e.target.value)} className="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white font-semibold">
+                      <option value="pollinations">Pollinations AI</option>
+                      <option value="cloudflare">Cloudflare AI</option>
+                    </select>
+                  </div>
                   <p className="text-xs text-slate-500">Key hanya disimpan di browser ini. Langganan ChatGPT Plus tidak termasuk saldo API OpenAI; API ditagih terpisah.</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button onClick={saveApiKey} className="bg-purple-700 hover:bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
@@ -1844,6 +2452,7 @@ Detail Dokumen:
                         setApiKey("");
                         setOpenaiKey("");
                         setPollinationsKey("");
+                        saveCf({ account: "", token: "", proxy: "", model: cf.model });
                         setApiStatus("Dihapus");
                         notify("Semua API Key telah dihapus.", "info");
                       }}
@@ -1894,6 +2503,26 @@ Detail Dokumen:
                         <button onClick={() => { sessionStorage.removeItem(STORAGE_KEYS.ADMIN_AUTH); setIsAdmin(false); }} className="text-xs font-bold border px-3 py-1.5 rounded-xl">
                           Kunci / Logout
                         </button>
+                      </div>
+                      <div className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3 text-xs font-bold">
+                        {appLogo ? <img src={appLogo} alt="Logo aplikasi" className="w-12 h-12 rounded-xl object-contain border" /> : <span>Logo bawaan (R)</span>}
+                        <label className="px-3.5 py-2 rounded-xl bg-purple-700 text-white cursor-pointer">
+                          Ganti Foto Logo Aplikasi
+                          <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            runTool("Memuat logo...", async () => {
+                              const logo = await pickImageFile(f, 256, "image/png");
+                              setAppLogo(logo);
+                              persist(STORAGE_KEYS.APP_LOGO, logo);
+                              addLog("Mengganti logo aplikasi");
+                              notify("Logo aplikasi diganti.", "success");
+                            });
+                          }} />
+                        </label>
+                        {appLogo && <button onClick={() => { setAppLogo(""); localStorage.removeItem(STORAGE_KEYS.APP_LOGO); }} className="text-rose-600">Kembalikan logo bawaan</button>}
+                        <span className="w-full font-normal text-slate-500">Logo tersimpan di browser ini saja.</span>
                       </div>
                       <ul className="divide-y text-sm">
                         {logs.map((l) => (
